@@ -1,0 +1,193 @@
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/corsa-labs/artex
+  tag: ""          # defaults to .Chart.AppVersion
+  digest: ""       # takes precedence over tag when set
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# off: agent commands run in the panel pod as uid 10001 (ARTEX privilege drop + Tetragon).
+# kube: per-task worker pods via artex-runner KubeBackend (not implemented yet; the chart refuses to render).
+sandbox:
+  mode: "off"
+
+# External PostgreSQL only. The Secret must hold a full libpq URI (CNPG <cluster>-app `uri` works as-is).
+database:
+  existingSecret: ""
+  dsnKey: uri
+  # Used only by the Cilium egress rule to the database.
+  endpointSelector: {}   # e.g. {cnpg.io/cluster: artex-db}
+  namespace: ""          # defaults to the release namespace
+  port: 5432
+
+# LLM traffic must go through a gateway; direct provider access is not supported by this chart.
+llm:
+  gateway:
+    baseURL: ""          # e.g. http://agentgateway.agw-pentest.svc.cluster.local:8080/v1
+    provider: ""         # ARTEX_LLM_PROVIDER, e.g. openai | anthropic
+    model: ""
+    existingSecret: ""   # optional API key for the gateway
+    apiKeyKey: api-key
+    # In-cluster gateway: Cilium egress target. ARTEX also needs host:port in privateEndpoints,
+    # otherwise its model URL guard refuses non-public addresses.
+    privateEndpoints: []  # e.g. ["agentgateway.agw-pentest.svc.cluster.local:8080"]
+    endpointSelector: {}
+    namespace: ""
+    port: 8080
+    fqdns: []            # external gateway instead: [{matchName: llm.example.com}]
+
+# secret.key seals credentials stored in Postgres. Losing it makes those rows unreadable: manage it
+# outside the chart and back it up together with the database. Empty = generated on the keys PVC.
+secretKey:
+  existingSecret: ""
+  key: secret-key
+
+trustedProxies: []      # CIDRs whose X-Forwarded-For the login rate limiter trusts (Traefik pods)
+
+env: {}                 # extra plain env, e.g. {ARTEX_NOISE_PROFILE: quiet}
+extraEnv: []            # raw EnvVar list
+extraEnvFrom: []
+
+args:
+  - -addr
+  - :8787
+  - -proxy
+  - 127.0.0.1:8788
+
+persistence:
+  data:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    size: 20Gi
+    annotations: {}
+    selector: {}
+  keys:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    size: 64Mi
+    annotations: {}
+    selector: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+
+# ARTEX's privilege drop needs a root server: running non-root forces a degraded start where the
+# agent can read keys and config. Capabilities are the minimum the drop and workspace management use.
+podSecurityContext:
+  runAsUser: 0
+  runAsGroup: 0
+  fsGroup: 0
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  privileged: false
+  # The image writes outside the volumes (npm/playwright caches) and has not been verified read-only.
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop: [ALL]
+    add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+
+resources:
+  requests: {cpu: 250m, memory: 512Mi}
+  limits: {memory: 4Gi}
+
+startupProbe:
+  httpGet: {path: /api/ready, port: http}
+  periodSeconds: 5
+  failureThreshold: 60
+livenessProbe:
+  httpGet: {path: /api/health, port: http}
+  periodSeconds: 20
+  failureThreshold: 3
+readinessProbe:
+  httpGet: {path: /api/ready, port: http}
+  periodSeconds: 10
+
+nodeSelector: {}
+affinity: {}
+tolerations: []
+topologySpreadConstraints: []
+priorityClassName: ""
+terminationGracePeriodSeconds: 60
+
+extraVolumes: []
+extraVolumeMounts: []
+
+service:
+  type: ClusterIP
+  port: 8787
+  annotations: {}
+
+ingressRoute:
+  enabled: false
+  entryPoints: [websecure]
+  host: ""
+  middlewares: []        # [{name: artex-ipallow}, {name: auth, namespace: traefik}]
+  tls: {}                # {secretName: artex-tls} or {certResolver: letsencrypt}
+  annotations: {}
+
+httpRoute:
+  enabled: false
+  parentRefs: []         # [{name: main, namespace: gateway, sectionName: https}]
+  hostnames: []
+  annotations: {}
+
+cilium:
+  networkPolicy:
+    enabled: true
+    ingressFrom:         # who may reach :8787
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: traefik
+          app.kubernetes.io/name: traefik
+    dns:
+      matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    # Target scanning from the panel (sandbox.mode=off). Internal ranges are always excluded.
+    scanning:
+      enabled: true
+      exceptCIDRs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+        - 127.0.0.0/8
+      ports: []          # empty = all ports
+    extraEgress: []      # raw CiliumNetworkPolicy egress rules
+
+tetragon:
+  enabled: true
+  mode: monitoring       # monitoring | enforcement
+  execUID: 10001         # must match the ARTEX -exec-uid
+  serverBinary: /app/artex
+  policies:
+    protectSecrets:
+      enabled: true
+      # Prefix match. Only the CA key: agents must keep reading mitmproxy-ca-cert.pem to trust the proxy.
+      paths: [/app/keys/, /app/config.json, /app/data/traffic/_ca/mitmproxy-ca.pem]
+    protectProcMem:
+      enabled: true
+    agentNoDB:
+      enabled: true
+    noEscalation:
+      enabled: true
+    auditExec:
+      enabled: true
+  extraPolicies: []      # tpl-rendered TracingPolicyNamespaced specs (same mechanics as extraTpl)
+
+# Arbitrary manifests rendered through tpl. Entries are YAML objects or strings.
+extraTpl: []

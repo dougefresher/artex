@@ -1,0 +1,73 @@
+{{- with .Values.cilium.networkPolicy }}
+{{- if .enabled }}
+{{- $ns := $.Release.Namespace }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "artex.fullname" $ }}
+  labels:
+    {{- include "artex.labels" $ | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "artex.selectorLabels" $ | nindent 6 }}
+  ingress:
+    - fromEndpoints:
+        {{- toYaml .ingressFrom | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: "8787"
+              protocol: TCP
+  egress:
+    # The DNS L7 rule feeds the Cilium FQDN cache; toFQDNs rules below depend on it.
+    - toEndpoints:
+        - {{- toYaml .dns | nindent 10 }}
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.database.namespace | default $ns }}
+            {{- toYaml $.Values.database.endpointSelector | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.database.port | quote }}
+              protocol: TCP
+    {{- with $.Values.llm.gateway.endpointSelector }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.llm.gateway.namespace | default $ns }}
+            {{- toYaml . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.llm.gateway.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- with $.Values.llm.gateway.fqdns }}
+    - toFQDNs:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
+    {{- if .scanning.enabled }}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            {{- toYaml .scanning.exceptCIDRs | nindent 12 }}
+      {{- with .scanning.ports }}
+      toPorts:
+        - ports:
+            {{- toYaml . | nindent 12 }}
+      {{- end }}
+    {{- end }}
+    {{- with .extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

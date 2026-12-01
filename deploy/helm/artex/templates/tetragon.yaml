@@ -1,0 +1,166 @@
+{{- if .Values.tetragon.enabled }}
+{{- $t := .Values.tetragon }}
+{{- $p := $t.policies }}
+{{- $name := include "artex.fullname" . }}
+{{- if $p.protectSecrets.enabled }}
+---
+# Only the server binary may open keys, config and the MITM CA key. Covers the agent, kubectl exec
+# shells and anything a prompt injection convinces to read them.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-protect-secrets
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  lsmhooks:
+    - hook: file_open
+      args:
+        - index: 0
+          type: file
+      selectors:
+        - matchBinaries:
+            - operator: NotIn
+              values: [{{ $t.serverBinary | quote }}]
+          matchArgs:
+            - index: 0
+              operator: Prefix
+              values:
+                {{- toYaml $p.protectSecrets.paths | nindent 16 }}
+          matchActions:
+            - action: Override
+              argError: -13
+{{- end }}
+{{- if $p.protectProcMem.enabled }}
+---
+# The server environment carries the DSN and secret key; the agent uid must not read any
+# process's environ or memory, whatever DAC says.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-protect-procmem
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  # kprobe, not lsmhook: lsmhooks do not accept data (uid) filters.
+  kprobes:
+    - call: security_file_open
+      syscall: false
+      args:
+        - index: 0
+          type: file
+      data:
+        - index: 0
+          type: int
+          source: current_task
+          resolve: cred.uid.val
+      selectors:
+        - matchData:
+            - index: 0
+              operator: Equal
+              values: [{{ $t.execUID | quote }}]
+          matchArgs:
+            - index: 0
+              operator: Postfix
+              values: [/environ, /mem]
+          matchActions:
+            - action: Override
+              argError: -13
+{{- end }}
+{{- if $p.agentNoDB.enabled }}
+---
+# Cilium sees one identity per pod; this is the per-process half: the agent uid never talks to Postgres.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-agent-no-db
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  kprobes:
+    - call: tcp_connect
+      syscall: false
+      args:
+        - index: 0
+          type: sock
+      data:
+        - index: 0
+          type: int
+          source: current_task
+          resolve: cred.uid.val
+      selectors:
+        - matchData:
+            - index: 0
+              operator: Equal
+              values: [{{ $t.execUID | quote }}]
+          matchArgs:
+            - index: 0
+              operator: DPort
+              values: [{{ .Values.database.port | quote }}]
+          matchActions:
+            - action: Sigkill
+{{- end }}
+{{- if $p.noEscalation.enabled }}
+---
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-no-escalation
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  kprobes:
+    {{- range $call := list "sys_ptrace" "sys_process_vm_readv" "sys_process_vm_writev" "sys_setns" "sys_unshare" "sys_mount" "sys_init_module" "sys_finit_module" "sys_bpf" }}
+    - call: {{ $call }}
+      syscall: true
+      data:
+        - index: 0
+          type: int
+          source: current_task
+          resolve: cred.uid.val
+      selectors:
+        - matchData:
+            - index: 0
+              operator: Equal
+              values: [{{ $t.execUID | quote }}]
+          matchActions:
+            - action: Sigkill
+    {{- end }}
+{{- end }}
+{{- if $p.auditExec.enabled }}
+---
+# Audit trail only: every connection the agent uid opens. Exec events come from Tetragon's
+# built-in process_exec stream.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-audit-connect
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "artex.selectorLabels" . | nindent 6 }}
+  kprobes:
+    - call: tcp_connect
+      syscall: false
+      args:
+        - index: 0
+          type: sock
+      data:
+        - index: 0
+          type: int
+          source: current_task
+          resolve: cred.uid.val
+      selectors:
+        - matchData:
+            - index: 0
+              operator: Equal
+              values: [{{ $t.execUID | quote }}]
+{{- end }}
+{{- include "artex.renderTpl" (dict "items" $t.extraPolicies "ctx" $) }}
+{{- end }}
