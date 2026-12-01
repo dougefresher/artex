@@ -6,6 +6,11 @@ on:
   # Release and the image push are gated on github.event_name == 'push'.
   workflow_dispatch:
 
+# Image names follow the repository so forks build without code changes; set the
+# IMAGE_REPOSITORY variable when the repository name differs from the image name.
+env:
+  IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY || github.repository }}
+
 permissions:
   contents: write # required to create the Release
 
@@ -180,7 +185,7 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
-          images: ghcr.io/baarai/artex-${{ matrix.name }}
+          images: ghcr.io/${{ env.IMAGE_REPOSITORY }}-${{ matrix.name }}
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}
@@ -202,7 +207,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           tag="${GITHUB_REF_NAME}"
-          image="ghcr.io/baarai/artex-${{ matrix.name }}:${tag}"
+          image="ghcr.io/${IMAGE_REPOSITORY,,}-${{ matrix.name }}:${tag}"
           cfg="$(mktemp -d)"
           for attempt in 1 2 3; do
             if DOCKER_CONFIG="$cfg" docker manifest inspect "$image" >/dev/null; then
@@ -244,7 +249,7 @@ jobs:
         id: meta
         with:
           images: |
-            ghcr.io/${{ github.repository }}
+            ghcr.io/${{ env.IMAGE_REPOSITORY }}
             ${{ vars.DOCKERHUB_ENABLED == 'true' && vars.DOCKERHUB_IMAGE || '' }}
           tags: |
             type=ref,event=tag
@@ -271,7 +276,7 @@ jobs:
       - name: Verify the image pulls anonymously
         if: github.event_name == 'push'
         run: |
-          repo="${GITHUB_REPOSITORY,,}"
+          repo="${IMAGE_REPOSITORY,,}"
           tag="${GITHUB_REF_NAME}"
           cfg="$(mktemp -d)"
           for attempt in 1 2 3; do
