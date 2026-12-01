@@ -1,0 +1,19 @@
+ARTEX {{ .Chart.AppVersion }} deployed as {{ include "artex.fullname" . }} (sandbox.mode={{ .Values.sandbox.mode }}).
+
+First login: the server prints a one-time setup token while no admin password exists:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "artex.fullname" . }} | grep -i setup
+
+Agent isolation status (must be "isolated"):
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "artex.fullname" . }} | grep -i isolation
+{{- if .Values.tetragon.enabled }}
+
+Tetragon policies are in {{ .Values.tetragon.mode }} mode.
+{{- if eq .Values.tetragon.mode "monitoring" }} Watch for hits, then set tetragon.mode=enforcement:
+  kubectl -n kube-system exec ds/tetragon -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
+{{- end }}
+{{- end }}
+{{- if not .Values.secretKey.existingSecret }}
+
+WARNING: secret.key lives only on the keys PVC. Losing it makes every credential sealed in
+PostgreSQL unreadable. Set secretKey.existingSecret and back it up with the database.
+{{- end }}

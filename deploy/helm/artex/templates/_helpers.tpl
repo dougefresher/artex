@@ -1,0 +1,92 @@
+{{- define "artex.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "artex.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "artex.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "artex.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "artex.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: panel
+{{- end -}}
+
+{{- define "artex.labels" -}}
+helm.sh/chart: {{ include "artex.chart" . }}
+{{ include "artex.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end -}}
+
+{{- define "artex.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "artex.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "artex.image" -}}
+{{- if .Values.image.digest -}}
+{{- printf "%s@%s" .Values.image.repository .Values.image.digest -}}
+{{- else -}}
+{{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Renders a list of objects-or-strings through tpl, one YAML document each. */}}
+{{- define "artex.renderTpl" -}}
+{{- $ctx := .ctx -}}
+{{- range .items }}
+---
+{{- if typeIs "string" . }}
+{{ tpl . $ctx }}
+{{- else }}
+{{ tpl (toYaml .) $ctx }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- define "artex.tetragonOptions" -}}
+options:
+  - name: policy-mode
+    value: {{ .Values.tetragon.mode | quote }}
+podSelector:
+  matchLabels:
+    {{- include "artex.selectorLabels" . | nindent 4 }}
+{{- end -}}
+
+{{- define "artex.validate" -}}
+{{- if ne .Values.sandbox.mode "off" -}}
+{{- fail "sandbox.mode=kube needs the artex-runner KubeBackend, which does not exist yet; use sandbox.mode=off" -}}
+{{- end -}}
+{{- if not .Values.database.existingSecret -}}
+{{- fail "database.existingSecret is required (a Secret with a libpq URI, e.g. the CNPG <cluster>-app Secret)" -}}
+{{- end -}}
+{{- if not .Values.llm.gateway.baseURL -}}
+{{- fail "llm.gateway.baseURL is required: this chart only supports LLM access through a gateway" -}}
+{{- end -}}
+{{- if not (has .Values.tetragon.mode (list "monitoring" "enforcement")) -}}
+{{- fail "tetragon.mode must be monitoring or enforcement" -}}
+{{- end -}}
+{{- if and .Values.cilium.networkPolicy.enabled (not .Values.llm.gateway.endpointSelector) (not .Values.llm.gateway.fqdns) -}}
+{{- fail "cilium.networkPolicy needs llm.gateway.endpointSelector or llm.gateway.fqdns, otherwise the panel cannot reach the gateway" -}}
+{{- end -}}
+{{- if and .Values.cilium.networkPolicy.enabled (not .Values.database.endpointSelector) -}}
+{{- fail "cilium.networkPolicy needs database.endpointSelector, otherwise the panel cannot reach PostgreSQL" -}}
+{{- end -}}
+{{- end -}}
