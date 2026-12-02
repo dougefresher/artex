@@ -41,7 +41,7 @@ That is why both exist.
 
 - Cilium with the L7 proxy (DNS rules feed `toFQDNs`).
 - Tetragon with `TracingPolicyNamespaced` and kernel support for `Override` and
-  `Sigkill` (`tetra probe`: `override_return`, `lsm`, `signal`).
+  `Sigkill` (`tetra probe`: `fmodret`, `override_return`, `signal`).
 - Traefik CRDs (`traefik.io/v1alpha1`) and/or Gateway API.
 - A PostgreSQL Secret holding a full libpq URI. The CNPG `<cluster>-app` Secret
   (`uri` key) works as-is.
@@ -171,20 +171,23 @@ Neither binary nor uid alone is enough. Binary alone trusts uid 10001 running
 
 | Policy | Hook | Rule | Action |
 |---|---|---|---|
-| `protect-secrets` | `security_file_open` | Opening `/app/keys/`, `/app/config.json`, the MITM CA key | Sigkill |
-| `protect-procmem` | `security_file_open` | Opening `*/environ` or `*/mem` | Sigkill |
+| `protect-secrets` | `security_file_open` | Opening `/app/keys/`, `/app/config.json`, the MITM CA key | `EACCES` |
+| `protect-procmem` | `security_file_open` | Opening `*/environ` or `*/mem` | `EACCES` |
 | `agent-no-db` | `tcp_connect` | Connecting to the database port | Sigkill |
 | `no-escalation` | syscalls | ptrace, process_vm_*, setns, unshare, mount, module loading, bpf | Sigkill |
 | `audit-connect` | `tcp_connect` | Every connection | Event only |
 
 Notes:
 
-- File rules kill instead of returning `EACCES`: Tetragon refuses `Override` on
-  kprobes attached through kprobe_multi (the default). `security_file_open` runs
-  after the DAC check, so uid 10001 still gets a normal `EACCES` from file modes;
-  only processes DAC would let through (root that is not the server) are killed.
-- `kubectl exec` shells are covered too: no reading keys or environ, and
-  `strace`/`gdb` get killed. Debug with `tetragon.mode=monitor`.
+- The file rules return `EACCES` through `Override` on a `security_file_open`
+  kprobe. Tetragon refuses `Override` on `security_*` functions attached through
+  kprobe_multi, so those two policies set the per-policy option
+  `disable-kprobe-multi: "true"`; the rest of the cluster keeps kprobe_multi.
+  Requires `fmodret: true` in `tetra probe`.
+- A denied open fails like a normal permission error, so a debug shell survives a
+  mistaken `cat`, and ARTEX's self-test gets the refusal it expects.
+- `kubectl exec` shells are covered too: reading keys or environ fails with
+  `EACCES`, and `strace`/`gdb` get killed. Debug with `tetragon.mode=monitor`.
 - ARTEX's startup self-test probes the database as uid 10001 and expects a
   refusal; under `agent-no-db` enforcement the probe is killed instead. Verify
   the self-test still passes before enforcing.

@@ -61,13 +61,19 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end -}}
 
+{{/* Takes (dict "root" $ "override" bool). override: the policy uses Override on a security_*
+     kprobe, which Tetragon refuses under kprobe_multi (generickprobe.go validateOverride). */}}
 {{- define "artex.tetragonOptions" -}}
 options:
   - name: policy-mode
-    value: {{ .Values.tetragon.mode | quote }}
+    value: {{ .root.Values.tetragon.mode | quote }}
+  {{- if .override }}
+  - name: disable-kprobe-multi
+    value: "true"
+  {{- end }}
 podSelector:
   matchLabels:
-    {{- include "artex.selectorLabels" . | nindent 4 }}
+    {{- include "artex.selectorLabels" .root | nindent 4 }}
 {{- end -}}
 
 {{- define "artex.validate" -}}

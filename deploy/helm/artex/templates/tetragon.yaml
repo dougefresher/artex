@@ -53,13 +53,11 @@ selectors:
 {{- $t := .Values.tetragon }}
 {{- $p := $t.policies }}
 {{- $name := include "artex.fullname" . }}
+{{- $deny := list (dict "action" "Override" "argError" -13) }}
 {{- $kill := list (dict "action" "Sigkill") }}
 {{- if $p.protectSecrets.enabled }}
 ---
 # Keys, config and the MITM CA key. kprobe, not lsmhook: lsmhooks do not accept the uid data filter.
-# Sigkill, not Override: Override is refused on kprobe_multi. security_file_open runs after the DAC
-# check, so uid 10001 still gets a plain EACCES (what ARTEX's self-test expects); only processes DAC
-# would let through (root that is not the server) reach this hook and die.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -67,7 +65,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
   kprobes:
     - call: security_file_open
       syscall: false
@@ -76,11 +74,11 @@ spec:
           type: file
       {{- include "artex.tetragon.uidData" . | nindent 6 }}
       {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "Prefix" "values" $p.protectSecrets.paths)) }}
-      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $kill) | nindent 6 }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $deny) | nindent 6 }}
 {{- end }}
 {{- if $p.protectProcMem.enabled }}
 ---
-# The server environment carries the DSN and secret key. Sigkill for the same reason as above.
+# The server environment carries the DSN and secret key.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -88,7 +86,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
   kprobes:
     - call: security_file_open
       syscall: false
@@ -97,7 +95,7 @@ spec:
           type: file
       {{- include "artex.tetragon.uidData" . | nindent 6 }}
       {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "Postfix" "values" (list "/environ" "/mem"))) }}
-      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $kill) | nindent 6 }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $deny) | nindent 6 }}
 {{- end }}
 {{- if $p.agentNoDB.enabled }}
 ---
@@ -109,7 +107,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" .) | nindent 2 }}
   kprobes:
     - call: tcp_connect
       syscall: false
@@ -129,7 +127,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" .) | nindent 2 }}
   kprobes:
     {{- range $call := list "sys_ptrace" "sys_process_vm_readv" "sys_process_vm_writev" "sys_setns" "sys_unshare" "sys_mount" "sys_init_module" "sys_finit_module" "sys_bpf" }}
     - call: {{ $call }}
