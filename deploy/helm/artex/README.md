@@ -207,7 +207,7 @@ ingressRoute:
   middlewares: [{name: artext-ipallow}]
   tls: {secretName: artext-tls}
   annotations:
-    external-dns.alpha.kubernetes.io/target: example.com
+    external-dns.kubernetes.io/target: example.com
 ```
 
 external-dns (`--source=traefik-proxy`) needs the `target` annotation: an
