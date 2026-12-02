@@ -119,6 +119,7 @@ readinessProbe:
 # Agents resolve internet names; with the default ndots:5 each lookup first tries the three
 # cluster search domains for A and AAAA (six NXDOMAIN queries per name). With ndots:1 an in-cluster
 # name with one dot (e.g. artext-db-rw.artext) is tried as absolute first, one extra query.
+# Opt out with `dnsConfig: null`; `{}` is deep-merged with this default and changes nothing.
 dnsConfig:
   options:
     - name: ndots
