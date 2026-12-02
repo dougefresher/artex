@@ -173,7 +173,7 @@ Neither binary nor uid alone is enough. Binary alone trusts uid 10001 running
 |---|---|---|---|
 | `protect-secrets` | `security_file_open` | Opening `/app/keys/`, `/app/config.json`, the MITM CA key | `EACCES` |
 | `protect-procmem` | `security_file_open` | Opening `*/environ` or `*/mem` | `EACCES` |
-| `agent-no-db` | `tcp_connect` | Connecting to the database port | Sigkill |
+| `agent-no-db` | `security_socket_connect` | Connecting to the database port | `EPERM` |
 | `no-escalation` | syscalls | ptrace, process_vm_*, setns, unshare, mount, module loading, bpf | Sigkill |
 | `audit-connect` | `tcp_connect` | Every connection | Event only |
 
@@ -182,10 +182,15 @@ Notes:
 - The file rules return `EACCES` through `Override` on a `security_file_open`
   kprobe. Tetragon refuses `Override` on `security_*` functions attached through
   kprobe_multi, so those two policies set the per-policy option
-  `disable-kprobe-multi: "true"`; the rest of the cluster keeps kprobe_multi.
+  `disable-kprobe-multi: "true"` (so does `agent-no-db`); everything else keeps
+  kprobe_multi.
   Requires `fmodret: true` in `tetra probe`.
 - A denied open fails like a normal permission error, so a debug shell survives a
   mistaken `cat`, and ARTEX's self-test gets the refusal it expects.
+- `agent-no-db` refuses with `EPERM` for the same reason: the self-test connects to
+  the database as uid 10001 on purpose and expects a failure. Under `Sigkill` the
+  probe died and the panel refused to start. It hooks `security_socket_connect`
+  because `tcp_connect` cannot be overridden.
 - `kubectl exec` shells are covered too: reading keys or environ fails with
   `EACCES`, and `strace`/`gdb` get killed. Debug with `tetragon.mode=monitor`.
 - ARTEX's startup self-test probes the database as uid 10001 and expects a
