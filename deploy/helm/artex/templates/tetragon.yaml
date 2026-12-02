@@ -99,7 +99,9 @@ spec:
 {{- end }}
 {{- if $p.agentNoDB.enabled }}
 ---
-# Cilium sees one identity per pod; this is the per-process half.
+# Cilium sees one identity per pod; this is the per-process half. Refused with EPERM, not killed:
+# ARTEX's startup self-test connects as uid 10001 on purpose and needs a failure, not a dead probe.
+# security_socket_connect, not tcp_connect: only security_* hooks accept Override.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -107,16 +109,18 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" (dict "root" .) | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
   kprobes:
-    - call: tcp_connect
+    - call: security_socket_connect
       syscall: false
       args:
         - index: 0
-          type: sock
+          type: socket
+        - index: 1
+          type: sockaddr
       {{- include "artex.tetragon.uidData" . | nindent 6 }}
-      {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "DPort" "values" (list (toString .Values.database.port)))) }}
-      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $kill) | nindent 6 }}
+      {{- $match := dict "matchArgs" (list (dict "index" 1 "operator" "Family" "values" (list "AF_INET" "AF_INET6")) (dict "index" 1 "operator" "SPort" "values" (list (toString .Values.database.port)))) }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" (list (dict "action" "Override" "argError" -1))) | nindent 6 }}
 {{- end }}
 {{- if $p.noEscalation.enabled }}
 ---
