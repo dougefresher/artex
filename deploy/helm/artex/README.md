@@ -190,12 +190,10 @@ Notes:
 - `agent-no-db` refuses with `EPERM` for the same reason: the self-test connects to
   the database as uid 10001 on purpose and expects a failure. Under `Sigkill` the
   probe died and the panel refused to start. It hooks `security_socket_connect`
-  because `tcp_connect` cannot be overridden.
+  because `tcp_connect` cannot be overridden. After switching to `enforce`,
+  restart the pod and confirm the log shows `self-test passed`.
 - `kubectl exec` shells are covered too: reading keys or environ fails with
   `EACCES`, and `strace`/`gdb` get killed. Debug with `tetragon.mode=monitor`.
-- ARTEX's startup self-test probes the database as uid 10001 and expects a
-  refusal; under `agent-no-db` enforcement the probe is killed instead. Verify
-  the self-test still passes before enforcing.
 - The CA *certificate* stays readable: agents need it to trust the recording proxy.
 - Check that every policy loaded: `tetra tracingpolicy list` must show `enabled`,
   not `load_error`. A policy that fails to load protects nothing and the Kubernetes
