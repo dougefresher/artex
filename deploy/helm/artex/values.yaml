@@ -26,9 +26,9 @@ database:
 llm:
   gateway:
     baseURL: ""          # e.g. http://agentgateway.agw-pentest.svc.cluster.local:8080/v1
-    provider: ""         # ARTEX_LLM_PROVIDER, e.g. openai | anthropic
+    provider: openai     # openai | openai-responses | anthropic | bedrock-gateway | ollama
     model: ""
-    existingSecret: ""   # optional API key for the gateway
+    existingSecret: ""   # gateway API key; injected as OPENAI_API_KEY, ANTHROPIC_API_KEY or ARTEX_LLM_API_KEY per provider
     apiKeyKey: api-key
     # In-cluster gateway: Cilium egress target. ARTEX also needs host:port in privateEndpoints,
     # otherwise its model URL guard refuses non-public addresses.

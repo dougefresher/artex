@@ -70,6 +70,10 @@ database:
 llm:
   gateway:
     baseURL: http://agw-pentest.agw-pentest.svc.cluster.local:8080/v1
+    provider: openai
+    model: gpt-6.1-sol
+    existingSecret: artext-llm-gateway
+    apiKeyKey: API_KEY
     endpointSelector: {app.kubernetes.io/name: agentgateway-standalone}
     namespace: agw-pentest
     privateEndpoints: [agw-pentest.agw-pentest.svc.cluster.local:8080]
@@ -77,6 +81,13 @@ llm:
 
 `privateEndpoints` is needed for an in-cluster gateway: ARTEX's model URL guard
 refuses private addresses unless their exact `host:port` is listed.
+
+With `provider` and `existingSecret` set, the LLM is configured from the
+environment and nothing needs entering in the web UI. ARTEX reads the key from a
+provider-specific variable, which the chart picks: `OPENAI_API_KEY` for `openai`
+and `openai-responses`, `ANTHROPIC_API_KEY` for `anthropic`, `ARTEX_LLM_API_KEY`
+for `bedrock-gateway`. ARTEX unsets them after startup so agent processes do not
+inherit them. The startup log says `engine idle` when no key was found.
 
 First login: the server prints a one-time setup token while no admin password exists.
 

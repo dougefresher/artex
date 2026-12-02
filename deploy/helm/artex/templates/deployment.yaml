@@ -93,7 +93,7 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- with .Values.llm.gateway.existingSecret }}
-            - name: ARTEX_LLM_API_KEY
+            - name: {{ include "artex.llmKeyEnv" $ }}
               valueFrom:
                 secretKeyRef:
                   name: {{ . }}

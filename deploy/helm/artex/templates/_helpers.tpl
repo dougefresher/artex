@@ -76,7 +76,24 @@ podSelector:
     {{- include "artex.selectorLabels" .root | nindent 4 }}
 {{- end -}}
 
+{{/* ARTEX reads the key from a provider-specific variable (agent/provider.go FromEnv);
+     ARTEX_LLM_API_KEY is only used by bedrock-gateway. A wrong name leaves the engine idle. */}}
+{{- define "artex.llmKeyEnv" -}}
+{{- $p := .Values.llm.gateway.provider -}}
+{{- if has $p (list "openai" "openai-responses") -}}OPENAI_API_KEY
+{{- else if eq $p "anthropic" -}}ANTHROPIC_API_KEY
+{{- else if eq $p "bedrock-gateway" -}}ARTEX_LLM_API_KEY
+{{- end -}}
+{{- end -}}
+
 {{- define "artex.validate" -}}
+{{- $prov := .Values.llm.gateway.provider -}}
+{{- if not (has $prov (list "openai" "openai-responses" "anthropic" "bedrock-gateway" "ollama")) -}}
+{{- fail "llm.gateway.provider must be one of openai, openai-responses, anthropic, bedrock-gateway, ollama" -}}
+{{- end -}}
+{{- if and .Values.llm.gateway.existingSecret (eq $prov "ollama") -}}
+{{- fail "llm.gateway.existingSecret is ignored by provider ollama (ARTEX never sends a key to it)" -}}
+{{- end -}}
 {{- if ne .Values.sandbox.mode "off" -}}
 {{- fail "sandbox.mode=kube needs the artex-runner KubeBackend, which does not exist yet; use sandbox.mode=off" -}}
 {{- end -}}
