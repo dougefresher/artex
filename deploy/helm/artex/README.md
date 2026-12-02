@@ -17,7 +17,7 @@ the chart assumes those components exist and fails to render without them.
         |   /app/artex (root)  -- privilege drop -->  uid 10001 |
         |   server, keys, DSN                         agent cmds|
         |                                                       |
-        |   Tetragon: what uid 10001 may open / connect / call  |
+        |   Tetragon: what anything but the server may do       |
         +----+-----------------+---------------------+----------+
              |                 |                     |
         PostgreSQL       LLM gateway           internet targets
@@ -30,12 +30,12 @@ the chart assumes those components exist and fails to render without them.
 |---|---|---|
 | ARTEX privilege drop | process | Agent commands run as uid 10001 with a stripped environment; a startup self-test refuses to boot when the agent can read keys, config or the server process. |
 | Cilium | pod | Who may reach the panel, and where the pod may connect. |
-| Tetragon | process, in-kernel | What uid 10001 may open, connect to or call, even if the privilege drop is broken. |
+| Tetragon | process, in-kernel | What any process other than the server (`/app/artex` running as uid 0) may open, connect to or call. Covers the agent at any uid, `kubectl exec` shells and uid 10001 exec'ing `/app/artex`. |
 | Sandbox (`sandbox.mode`) | per task | Not available yet: `kube` needs an artex-runner Kubernetes backend. Only `off` renders. |
 
 Cilium sees one identity per pod, so it cannot tell the server talking to
-PostgreSQL from an agent shell doing the same. Tetragon can, by uid. That is why
-both exist.
+PostgreSQL from an agent shell doing the same. Tetragon can, by binary and uid.
+That is why both exist.
 
 ## Prerequisites
 
@@ -49,11 +49,18 @@ both exist.
 
 ## Install
 
+Start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`
+is ignored):
+
 ```sh
+cp deploy/helm/artex/ci/test-values.yaml deploy/helm/artex/values-test.yaml
+$EDITOR deploy/helm/artex/values-test.yaml
 helm upgrade --install artext deploy/helm/artex -n artext -f deploy/helm/artex/values-test.yaml
 ```
 
-Required values (the chart fails without them):
+Required values. `database.existingSecret` and `llm.gateway.baseURL` are always
+required; the `endpointSelector` values only while `cilium.networkPolicy.enabled`
+is true (they feed its egress rules):
 
 ```yaml
 database:
@@ -113,8 +120,13 @@ secretKey:
 Two PVCs, `data` (task workspaces, traffic captures) and `keys`, both
 `ReadWriteOnce`. With a node-local class (OpenEBS hostpath or ZFS) the panel is
 pinned to the node where the volumes were provisioned; choose it explicitly with
-`persistence.*.storageClass` and `nodeSelector`. PVCs carry
-`helm.sh/resource-policy: keep` and survive `helm uninstall`.
+`persistence.*.storageClass` and `nodeSelector`. PVCs created by the chart carry
+`helm.sh/resource-policy: keep` and survive `helm uninstall`; claims passed in via
+`existingClaim` follow their own lifecycle.
+
+`/tmp` is an emptyDir. An init container sets it to `1777`: without the sticky
+bit ARTEX refuses to start, because uid 10001 could swap `/tmp/norma`, which root
+writes background-task output into.
 
 The Deployment uses `Recreate` with one replica. Do not scale it.
 
@@ -141,19 +153,33 @@ Egress:
 All policies are `TracingPolicyNamespaced`, scoped to the panel pod, and follow
 `tetragon.mode` (`monitoring` or `enforcement`).
 
+The server is the pair (binary `/app/artex`, uid 0). Every rule applies to
+everything else, as two ORed selectors per hook:
+
+```
+binary != /app/artex   OR   uid != 0
+```
+
+Neither condition alone is enough. Binary alone trusts uid 10001 running
+`/app/artex` (it is `0755`); uid alone misses a root agent, `start.sh` and
+`kubectl exec` shells.
+
 | Policy | Hook | Rule | Action |
 |---|---|---|---|
-| `protect-secrets` | LSM `file_open` | Any binary except `/app/artex` opening `/app/keys/`, `/app/config.json`, the MITM CA key | `EACCES` |
-| `protect-procmem` | `security_file_open` | uid 10001 opening `*/environ` or `*/mem` | `EACCES` |
-| `agent-no-db` | `tcp_connect` | uid 10001 connecting to the database port | Sigkill |
-| `no-escalation` | syscalls | uid 10001 calling ptrace, process_vm_*, setns, unshare, mount, module loading, bpf | Sigkill |
-| `audit-connect` | `tcp_connect` | Every connection from uid 10001 | Event only |
+| `protect-secrets` | `security_file_open` | Opening `/app/keys/`, `/app/config.json`, the MITM CA key | `EACCES` |
+| `protect-procmem` | `security_file_open` | Opening `*/environ` or `*/mem` | `EACCES` |
+| `agent-no-db` | `tcp_connect` | Connecting to the database port | Sigkill |
+| `no-escalation` | syscalls | ptrace, process_vm_*, setns, unshare, mount, module loading, bpf | Sigkill |
+| `audit-connect` | `tcp_connect` | Every connection | Event only |
 
 Notes:
 
-- `protect-secrets` also blocks `kubectl exec` shells from reading the keys.
+- `kubectl exec` shells are covered too: no reading keys or environ, and
+  `strace`/`gdb` get killed. Debug with `tetragon.mode=monitoring`.
+- ARTEX's startup self-test probes the database as uid 10001 and expects a
+  refusal; under `agent-no-db` enforcement the probe is killed instead. Verify
+  the self-test still passes before enforcing.
 - The CA *certificate* stays readable: agents need it to trust the recording proxy.
-- `tetragon.execUID` must match ARTEX's `-exec-uid` (default 10001).
 - Tetragon fails open while its DaemonSet restarts on a node. The other layers
   still hold.
 - `extraPolicies` takes more policies, rendered through `tpl` like `extraTpl`.
@@ -163,7 +189,7 @@ Roll out in `monitoring`, watch, then enforce:
 ```sh
 kubectl -n kube-system exec ds/tetragon -c tetragon -- \
   tetra getevents -o compact --namespaces artext
-helm upgrade artext deploy/helm/artex -n artext -f values-test.yaml --set tetragon.mode=enforcement
+helm upgrade artext deploy/helm/artex -n artext -f deploy/helm/artex/values-test.yaml --set tetragon.mode=enforcement
 ```
 
 `no-escalation` may be too strict for tools that `unshare` (Chromium, some

@@ -172,7 +172,6 @@ cilium:
 tetragon:
   enabled: true
   mode: monitoring       # monitoring | enforcement
-  execUID: 10001         # must match the ARTEX -exec-uid
   serverBinary: /app/artex
   policies:
     protectSecrets:

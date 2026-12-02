@@ -39,6 +39,22 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # emptyDir is 0777 without the sticky bit; ARTEX refuses to start because uid 10001
+      # could then swap /tmp/norma, which root writes background-task output into.
+      initContainers:
+        - name: tmp-sticky
+          image: {{ include "artex.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [chmod, "1777", /tmp]
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: artex
           image: {{ include "artex.image" . }}
