@@ -1,11 +1,63 @@
+{{- /*
+"The server" is the pair (binary /app/artex, uid 0). Every rule fires for anything else, so a
+root agent, kubectl exec shells, start.sh and uid 10001 exec'ing /app/artex are all covered.
+Selectors are ORed and the conditions inside one selector are ANDed, hence two selectors per hook:
+  binary != /app/artex   OR   uid != 0
+Both also require the pod PID namespace: runc joins the pod with setns/unshare on every kubectl exec
+while still in the host PID namespace, and a binary-path exemption for it could be planted inside the
+container.
+*/ -}}
+{{- define "artex.tetragon.uidData" -}}
+data:
+  - index: 0
+    type: int
+    source: current_task
+    resolve: cred.uid.val
+{{- end -}}
+
+{{- define "artex.tetragon.selectors" -}}
+{{- $t := .root.Values.tetragon -}}
+selectors:
+  - matchNamespaces:
+      - namespace: Pid
+        operator: NotIn
+        values: [host_ns]
+    matchBinaries:
+      - operator: NotIn
+        values: [{{ $t.serverBinary | quote }}]
+    {{- with .match }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- with .actions }}
+    matchActions:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  - matchNamespaces:
+      - namespace: Pid
+        operator: NotIn
+        values: [host_ns]
+    matchData:
+      - index: 0
+        operator: NotEqual
+        values: ["0"]
+    {{- with .match }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- with .actions }}
+    matchActions:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end -}}
+
 {{- if .Values.tetragon.enabled }}
 {{- $t := .Values.tetragon }}
 {{- $p := $t.policies }}
 {{- $name := include "artex.fullname" . }}
+{{- $deny := list (dict "action" "Override" "argError" -13) }}
+{{- $kill := list (dict "action" "Sigkill") }}
 {{- if $p.protectSecrets.enabled }}
 ---
-# Only the server binary may open keys, config and the MITM CA key. Covers the agent, kubectl exec
-# shells and anything a prompt injection convinces to read them.
+# Keys, config and the MITM CA key. kprobe, not lsmhook: lsmhooks do not accept the uid data filter.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -13,29 +65,20 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
-  lsmhooks:
-    - hook: file_open
+  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
+  kprobes:
+    - call: security_file_open
+      syscall: false
       args:
         - index: 0
           type: file
-      selectors:
-        - matchBinaries:
-            - operator: NotIn
-              values: [{{ $t.serverBinary | quote }}]
-          matchArgs:
-            - index: 0
-              operator: Prefix
-              values:
-                {{- toYaml $p.protectSecrets.paths | nindent 16 }}
-          matchActions:
-            - action: Override
-              argError: -13
+      {{- include "artex.tetragon.uidData" . | nindent 6 }}
+      {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "Prefix" "values" $p.protectSecrets.paths)) }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $deny) | nindent 6 }}
 {{- end }}
 {{- if $p.protectProcMem.enabled }}
 ---
-# The server environment carries the DSN and secret key; the agent uid must not read any
-# process's environ or memory, whatever DAC says.
+# The server environment carries the DSN and secret key.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -43,35 +86,20 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
-  # kprobe, not lsmhook: lsmhooks do not accept data (uid) filters.
+  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
   kprobes:
     - call: security_file_open
       syscall: false
       args:
         - index: 0
           type: file
-      data:
-        - index: 0
-          type: int
-          source: current_task
-          resolve: cred.uid.val
-      selectors:
-        - matchData:
-            - index: 0
-              operator: Equal
-              values: [{{ $t.execUID | quote }}]
-          matchArgs:
-            - index: 0
-              operator: Postfix
-              values: [/environ, /mem]
-          matchActions:
-            - action: Override
-              argError: -13
+      {{- include "artex.tetragon.uidData" . | nindent 6 }}
+      {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "Postfix" "values" (list "/environ" "/mem"))) }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $deny) | nindent 6 }}
 {{- end }}
 {{- if $p.agentNoDB.enabled }}
 ---
-# Cilium sees one identity per pod; this is the per-process half: the agent uid never talks to Postgres.
+# Cilium sees one identity per pod; this is the per-process half.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -79,29 +107,16 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" .) | nindent 2 }}
   kprobes:
     - call: tcp_connect
       syscall: false
       args:
         - index: 0
           type: sock
-      data:
-        - index: 0
-          type: int
-          source: current_task
-          resolve: cred.uid.val
-      selectors:
-        - matchData:
-            - index: 0
-              operator: Equal
-              values: [{{ $t.execUID | quote }}]
-          matchArgs:
-            - index: 0
-              operator: DPort
-              values: [{{ .Values.database.port | quote }}]
-          matchActions:
-            - action: Sigkill
+      {{- include "artex.tetragon.uidData" . | nindent 6 }}
+      {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "DPort" "values" (list (toString .Values.database.port)))) }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $kill) | nindent 6 }}
 {{- end }}
 {{- if $p.noEscalation.enabled }}
 ---
@@ -112,29 +127,19 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" . | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" .) | nindent 2 }}
   kprobes:
     {{- range $call := list "sys_ptrace" "sys_process_vm_readv" "sys_process_vm_writev" "sys_setns" "sys_unshare" "sys_mount" "sys_init_module" "sys_finit_module" "sys_bpf" }}
     - call: {{ $call }}
       syscall: true
-      data:
-        - index: 0
-          type: int
-          source: current_task
-          resolve: cred.uid.val
-      selectors:
-        - matchData:
-            - index: 0
-              operator: Equal
-              values: [{{ $t.execUID | quote }}]
-          matchActions:
-            - action: Sigkill
+      {{- include "artex.tetragon.uidData" $ | nindent 6 }}
+      {{- include "artex.tetragon.selectors" (dict "root" $ "actions" $kill) | nindent 6 }}
     {{- end }}
 {{- end }}
 {{- if $p.auditExec.enabled }}
 ---
-# Audit trail only: every connection the agent uid opens. Exec events come from Tetragon's
-# built-in process_exec stream.
+# Audit trail only: every connection opened by anything but the server. Exec events come from
+# Tetragon's built-in process_exec stream.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -151,16 +156,8 @@ spec:
       args:
         - index: 0
           type: sock
-      data:
-        - index: 0
-          type: int
-          source: current_task
-          resolve: cred.uid.val
-      selectors:
-        - matchData:
-            - index: 0
-              operator: Equal
-              values: [{{ $t.execUID | quote }}]
+      {{- include "artex.tetragon.uidData" . | nindent 6 }}
+      {{- include "artex.tetragon.selectors" (dict "root" .) | nindent 6 }}
 {{- end }}
 {{- include "artex.renderTpl" (dict "items" $t.extraPolicies "ctx" $) }}
 {{- end }}

@@ -61,13 +61,19 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end -}}
 
+{{/* Takes (dict "root" $ "override" bool). override: the policy uses Override on a security_*
+     kprobe, which Tetragon refuses under kprobe_multi (generickprobe.go validateOverride). */}}
 {{- define "artex.tetragonOptions" -}}
 options:
   - name: policy-mode
-    value: {{ .Values.tetragon.mode | quote }}
+    value: {{ .root.Values.tetragon.mode | quote }}
+  {{- if .override }}
+  - name: disable-kprobe-multi
+    value: "true"
+  {{- end }}
 podSelector:
   matchLabels:
-    {{- include "artex.selectorLabels" . | nindent 4 }}
+    {{- include "artex.selectorLabels" .root | nindent 4 }}
 {{- end -}}
 
 {{- define "artex.validate" -}}
@@ -80,8 +86,8 @@ podSelector:
 {{- if not .Values.llm.gateway.baseURL -}}
 {{- fail "llm.gateway.baseURL is required: this chart only supports LLM access through a gateway" -}}
 {{- end -}}
-{{- if not (has .Values.tetragon.mode (list "monitoring" "enforcement")) -}}
-{{- fail "tetragon.mode must be monitoring or enforcement" -}}
+{{- if not (has .Values.tetragon.mode (list "monitor" "enforce")) -}}
+{{- fail "tetragon.mode must be monitor or enforce" -}}
 {{- end -}}
 {{- if and .Values.cilium.networkPolicy.enabled (not .Values.llm.gateway.endpointSelector) (not .Values.llm.gateway.fqdns) -}}
 {{- fail "cilium.networkPolicy needs llm.gateway.endpointSelector or llm.gateway.fqdns, otherwise the panel cannot reach the gateway" -}}
