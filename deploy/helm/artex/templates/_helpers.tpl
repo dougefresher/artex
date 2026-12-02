@@ -80,8 +80,8 @@ podSelector:
 {{- if not .Values.llm.gateway.baseURL -}}
 {{- fail "llm.gateway.baseURL is required: this chart only supports LLM access through a gateway" -}}
 {{- end -}}
-{{- if not (has .Values.tetragon.mode (list "monitoring" "enforcement")) -}}
-{{- fail "tetragon.mode must be monitoring or enforcement" -}}
+{{- if not (has .Values.tetragon.mode (list "monitor" "enforce")) -}}
+{{- fail "tetragon.mode must be monitor or enforce" -}}
 {{- end -}}
 {{- if and .Values.cilium.networkPolicy.enabled (not .Values.llm.gateway.endpointSelector) (not .Values.llm.gateway.fqdns) -}}
 {{- fail "cilium.networkPolicy needs llm.gateway.endpointSelector or llm.gateway.fqdns, otherwise the panel cannot reach the gateway" -}}

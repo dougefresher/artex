@@ -171,7 +171,7 @@ cilium:
 
 tetragon:
   enabled: true
-  mode: monitoring       # monitoring | enforcement
+  mode: monitor          # monitor | enforce (spec.options policy-mode values)
   serverBinary: /app/artex
   policies:
     protectSecrets:

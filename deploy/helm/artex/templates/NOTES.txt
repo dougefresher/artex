@@ -8,7 +8,7 @@ Agent isolation status (must be "isolated"):
 {{- if .Values.tetragon.enabled }}
 
 Tetragon policies are in {{ .Values.tetragon.mode }} mode.
-{{- if eq .Values.tetragon.mode "monitoring" }} Watch for hits, then set tetragon.mode=enforcement:
+{{- if eq .Values.tetragon.mode "monitor" }} Watch for hits, then set tetragon.mode=enforce:
   kubectl -n kube-system exec ds/tetragon -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
 {{- end }}
 {{- end }}

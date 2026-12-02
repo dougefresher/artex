@@ -151,7 +151,7 @@ Egress:
 ## Tetragon
 
 All policies are `TracingPolicyNamespaced`, scoped to the panel pod, and follow
-`tetragon.mode` (`monitoring` or `enforcement`).
+`tetragon.mode` (`monitor` or `enforce`).
 
 The server is the pair (binary `/app/artex`, uid 0). Every rule applies to
 everything else, as two ORed selectors per hook:
@@ -160,36 +160,48 @@ everything else, as two ORed selectors per hook:
 binary != /app/artex   OR   uid != 0
 ```
 
-Neither condition alone is enough. Binary alone trusts uid 10001 running
+Both selectors also require the pod PID namespace. runc joins the pod with
+`setns`/`unshare` on every `kubectl exec` while still in the host PID namespace;
+without this, enforcement kills every exec. Exempting runc by path would not do:
+paths are matched inside the container, where a root agent can plant one.
+
+Neither binary nor uid alone is enough. Binary alone trusts uid 10001 running
 `/app/artex` (it is `0755`); uid alone misses a root agent, `start.sh` and
 `kubectl exec` shells.
 
 | Policy | Hook | Rule | Action |
 |---|---|---|---|
-| `protect-secrets` | `security_file_open` | Opening `/app/keys/`, `/app/config.json`, the MITM CA key | `EACCES` |
-| `protect-procmem` | `security_file_open` | Opening `*/environ` or `*/mem` | `EACCES` |
+| `protect-secrets` | `security_file_open` | Opening `/app/keys/`, `/app/config.json`, the MITM CA key | Sigkill |
+| `protect-procmem` | `security_file_open` | Opening `*/environ` or `*/mem` | Sigkill |
 | `agent-no-db` | `tcp_connect` | Connecting to the database port | Sigkill |
 | `no-escalation` | syscalls | ptrace, process_vm_*, setns, unshare, mount, module loading, bpf | Sigkill |
 | `audit-connect` | `tcp_connect` | Every connection | Event only |
 
 Notes:
 
+- File rules kill instead of returning `EACCES`: Tetragon refuses `Override` on
+  kprobes attached through kprobe_multi (the default). `security_file_open` runs
+  after the DAC check, so uid 10001 still gets a normal `EACCES` from file modes;
+  only processes DAC would let through (root that is not the server) are killed.
 - `kubectl exec` shells are covered too: no reading keys or environ, and
-  `strace`/`gdb` get killed. Debug with `tetragon.mode=monitoring`.
+  `strace`/`gdb` get killed. Debug with `tetragon.mode=monitor`.
 - ARTEX's startup self-test probes the database as uid 10001 and expects a
   refusal; under `agent-no-db` enforcement the probe is killed instead. Verify
   the self-test still passes before enforcing.
 - The CA *certificate* stays readable: agents need it to trust the recording proxy.
+- Check that every policy loaded: `tetra tracingpolicy list` must show `enabled`,
+  not `load_error`. A policy that fails to load protects nothing and the Kubernetes
+  object still looks fine.
 - Tetragon fails open while its DaemonSet restarts on a node. The other layers
   still hold.
 - `extraPolicies` takes more policies, rendered through `tpl` like `extraTpl`.
 
-Roll out in `monitoring`, watch, then enforce:
+Roll out in `monitor`, watch, then `enforce`:
 
 ```sh
 kubectl -n kube-system exec ds/tetragon -c tetragon -- \
   tetra getevents -o compact --namespaces artext
-helm upgrade artext deploy/helm/artex -n artext -f deploy/helm/artex/values-test.yaml --set tetragon.mode=enforcement
+helm upgrade artext deploy/helm/artex -n artext -f deploy/helm/artex/values-test.yaml --set tetragon.mode=enforce
 ```
 
 `no-escalation` may be too strict for tools that `unshare` (Chromium, some

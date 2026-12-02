@@ -3,6 +3,9 @@
 root agent, kubectl exec shells, start.sh and uid 10001 exec'ing /app/artex are all covered.
 Selectors are ORed and the conditions inside one selector are ANDed, hence two selectors per hook:
   binary != /app/artex   OR   uid != 0
+Both also require the pod PID namespace: runc joins the pod with setns/unshare on every kubectl exec
+while still in the host PID namespace, and a binary-path exemption for it could be planted inside the
+container.
 */ -}}
 {{- define "artex.tetragon.uidData" -}}
 data:
@@ -15,7 +18,11 @@ data:
 {{- define "artex.tetragon.selectors" -}}
 {{- $t := .root.Values.tetragon -}}
 selectors:
-  - matchBinaries:
+  - matchNamespaces:
+      - namespace: Pid
+        operator: NotIn
+        values: [host_ns]
+    matchBinaries:
       - operator: NotIn
         values: [{{ $t.serverBinary | quote }}]
     {{- with .match }}
@@ -25,7 +32,11 @@ selectors:
     matchActions:
       {{- toYaml . | nindent 6 }}
     {{- end }}
-  - matchData:
+  - matchNamespaces:
+      - namespace: Pid
+        operator: NotIn
+        values: [host_ns]
+    matchData:
       - index: 0
         operator: NotEqual
         values: ["0"]
@@ -42,11 +53,13 @@ selectors:
 {{- $t := .Values.tetragon }}
 {{- $p := $t.policies }}
 {{- $name := include "artex.fullname" . }}
-{{- $deny := list (dict "action" "Override" "argError" -13) }}
 {{- $kill := list (dict "action" "Sigkill") }}
 {{- if $p.protectSecrets.enabled }}
 ---
 # Keys, config and the MITM CA key. kprobe, not lsmhook: lsmhooks do not accept the uid data filter.
+# Sigkill, not Override: Override is refused on kprobe_multi. security_file_open runs after the DAC
+# check, so uid 10001 still gets a plain EACCES (what ARTEX's self-test expects); only processes DAC
+# would let through (root that is not the server) reach this hook and die.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -63,11 +76,11 @@ spec:
           type: file
       {{- include "artex.tetragon.uidData" . | nindent 6 }}
       {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "Prefix" "values" $p.protectSecrets.paths)) }}
-      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $deny) | nindent 6 }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $kill) | nindent 6 }}
 {{- end }}
 {{- if $p.protectProcMem.enabled }}
 ---
-# The server environment carries the DSN and secret key.
+# The server environment carries the DSN and secret key. Sigkill for the same reason as above.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
@@ -84,7 +97,7 @@ spec:
           type: file
       {{- include "artex.tetragon.uidData" . | nindent 6 }}
       {{- $match := dict "matchArgs" (list (dict "index" 0 "operator" "Postfix" "values" (list "/environ" "/mem"))) }}
-      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $deny) | nindent 6 }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" $kill) | nindent 6 }}
 {{- end }}
 {{- if $p.agentNoDB.enabled }}
 ---
