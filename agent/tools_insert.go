@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -34,7 +33,8 @@ func assetInterceptCandidates(item assetInputItem) (domains, ips, urls []string)
 	if item.URL != "" {
 		if u, err := url.Parse(item.URL); err == nil {
 			if h := u.Hostname(); h != "" {
-				if net.ParseIP(h) != nil {
+				// A zone-qualified IPv6 host is an IP too; net.ParseIP refuses it.
+				if _, ok := db.CanonicalInterceptIP(h); ok {
 					add(&ips, h)
 				} else {
 					add(&domains, h)
@@ -701,7 +701,7 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 // splitLines splits a multi-line string into non-empty trimmed lines.
 func splitLines(s string) []string {
 	var out []string
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			out = append(out, line)

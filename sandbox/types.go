@@ -21,6 +21,10 @@ const (
 	EnvAuditRoot     = "ARTEX_AUDIT_ROOT"
 	EnvTaskNetPrefix = "ARTEX_TASK_NET_PREFIX"
 	EnvEgressNet     = "ARTEX_EGRESS_NET"
+	EnvRunnerBackend = "ARTEX_RUNNER_BACKEND"
+
+	BackendDocker     = "docker"
+	BackendKubernetes = "kubernetes"
 
 	DefaultRunnerURL     = "http://artex-runner:8789"
 	DefaultRunnerAddr    = ":8789"
@@ -58,6 +62,11 @@ var (
 	ErrBadRequest        = errors.New("sandbox runner invalid request")
 	ErrNotFound          = errors.New("sandbox task not found")
 	ErrDockerUnavailable = errors.New("sandbox runner cannot reach docker")
+	// ErrMissingSandboxContext marks a call that never reached the runner: the
+	// context carries no task sandbox run info (e.g. a standalone chat agent,
+	// #805). It is deliberately not runner-unavailable: the runner may be
+	// healthy, and IsUnavailable must not send operators debugging it.
+	ErrMissingSandboxContext = errors.New("missing sandbox execution context")
 )
 
 // ExecRequest is the request body for POST /v1/tasks/{id}/exec.
@@ -68,6 +77,10 @@ type ExecRequest struct {
 	Env          map[string]string `json:"env,omitempty"`
 	ScopeDomains []string          `json:"scope_domains,omitempty"`
 	ScopeCIDRs   []string          `json:"scope_cidrs,omitempty"`
+
+	// droppedScope holds the scope entries ValidateExecRequest dropped as
+	// invalid, for the runner's log.
+	droppedScope []string
 }
 
 // ExecResponse is the response body for POST /v1/tasks/{id}/exec.
