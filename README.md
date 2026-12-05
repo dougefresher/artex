@@ -51,7 +51,7 @@ justify it, and every autonomous action passes through scope rules, approval gat
 ```bash
 git clone https://github.com/BaaRai/ARTEX.git
 cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD (and optionally an LLM key)
+cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (and optionally an LLM key)
 docker compose up -d --build    # builds from this checkout, starts PostgreSQL
 ```
 
@@ -259,6 +259,12 @@ worker remains confined to the intent it claimed.
   by same-UID agent processes while the run is active; the token is revoked immediately when the run
   ends, Chromium binds no TCP port on Unix, and the server CDP proxy enforces the operator hold and
   active lease on every HTTP request and WebSocket message so operator take-over cannot be bypassed.
+  Known limitation: on Linux the shared browser, like Playwright MCP and `playwright-cli`, runs
+  Chromium with `--no-sandbox`. The image has no setuid sandbox helper (setuid bits are stripped and
+  the panel runs with `no-new-privileges`), and Docker's default seccomp profile gives the executor no
+  user namespaces. A renderer exploit is therefore contained only by the container and the executor
+  uid, which can read every task's transcripts and workspaces: open only pages you are prepared to
+  expose to that, and keep the image current with Chromium security releases.
 - **Verified findings**: findings carry a POE level, a verification status and a note; a finding is
   `verified` only when a bound proof/response and verbatim evidence quotes support it. Gzip/deflate
   bodies are decoded before the quote check. The findings table supports bulk status updates, and
@@ -282,8 +288,11 @@ worker remains confined to the intent it claimed.
   construction (`["git","push"]` covers `git push --force`, but `git -C /repo push` matches
   nothing). Each approval records who decided: `human`, `rule`, `model` or `system`.
 - **Scope and target gate**: scope rows define the coverage denominator; assets outside the
-  declared scope are not explored. The target gate (off by default, API-only) can refuse
-  destinations that were not approved.
+  declared scope are not explored. The target gate (on by default for a task with a linked company
+  or asset rules, off otherwise; set at creation or from the task overview) can refuse declared
+  targets that were not approved. It governs the targets a tool call declares, not a sandboxed
+  worker's sockets, which the sandbox egress list decides. Each flip is recorded in the task's
+  activity history with the operator, the client address, and the previous and new setting.
 - **Budgets**: `ARTEX_TASK_BUDGET_TOKENS` / `ARTEX_TASK_BUDGET_TURNS` cap a whole task (planner and
   workers); `ARTEX_INTENT_BUDGET_TOKENS` / `ARTEX_INTENT_BUDGET_TURNS` cap one worker run. Near the
   limit the task enters a forced wrap-up; a worker is not started when the remaining budget cannot
@@ -439,8 +448,10 @@ the file and `.env.example` once:
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/BaaRai/ARTEX/main/docker-compose.ghcr.yml
 curl -fsSLO https://raw.githubusercontent.com/BaaRai/ARTEX/main/.env.example
-cp .env.example .env            # set POSTGRES_PASSWORD, optionally an LLM key
-docker compose -f docker-compose.ghcr.yml pull
+cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (openssl rand -hex 32)
+docker compose -f docker-compose.ghcr.yml --profile build-only pull
+# --profile build-only also pulls artex-worker and artex-egress-proxy. The runner
+# starts them per task; without them the stack looks healthy but the first task fails.
 docker compose -f docker-compose.ghcr.yml up -d
 # → http://localhost:8787  (docker compose -f docker-compose.ghcr.yml logs artex | grep "Setup token")
 ```
@@ -620,6 +631,8 @@ root, paste the key, then click the **↻** button next to *Model* to load the p
 catalog (`GET /v1/models`) and pick a model; models the provider adds later appear on the
 next refresh. For example, [NotHoly](https://notholy.com) (offensive-security models) uses
 base URL `https://api.notholy.com/v1` with an API key from its console.
+Likewise, [Morse](https://trymorse.ai/inference) (private, uncensored open-weight models) uses
+base URL `https://inference.trymorse.ai/v1` with an API key from `https://console.trymorse.ai`.
 
 **Bedrock gateway**: select **Bedrock gateway** in System → LLM for a gateway that
 exposes the Bedrock `InvokeModel` and `InvokeModelWithResponseStream` paths and accepts
@@ -903,11 +916,11 @@ scripts/backup.sh --keep 7             # db only, keep 7
 > `docker compose -f docker-compose.yml -f docker-compose.desktop.yml config --volumes` and
 > `docker volume ls`; back up the project's `keys` volume the same way).
 
-Restore into a running stack:
+With the `postgres` service running and the target database empty, restore the dump:
 
 ```bash
 gunzip -c backups/artex-db-<timestamp>.sql.gz | docker compose exec -T postgres \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+  sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
 Stored secrets (LLM API keys, proxies and gateway custom headers, MCP env, task credentials, notification channel config,

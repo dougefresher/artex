@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
@@ -306,6 +307,11 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		rows, err := pg.ListTools()
 		if err != nil {
 			log.Printf("[tools] failed to read tools table, passing through with code defaults: %v", err)
+			// Auto's base list is nil, and Norma reads nil as "use its own
+			// unconfined default tools". Keep it an empty list.
+			if tools == nil {
+				return []actool.CoreTool{}
+			}
 			return tools
 		}
 		byKey := make(map[string]*db.Tool, len(rows))
@@ -392,12 +398,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 }
 
 func contains(ss []string, v string) bool {
-	for _, s := range ss {
-		if s == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ss, v)
 }
 
 // buildDomainReg builds a name→CoreTool registry from a server-level ToolSet
