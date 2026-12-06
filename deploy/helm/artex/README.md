@@ -52,6 +52,8 @@ That is why both exist.
 Pushes to `main` publish the chart to `oci://ghcr.io/dougefresher/charts/artex`, tagged
 with the `Chart.yaml` version, with a signed build provenance attestation. Published versions
 are never overwritten: a PR that changes the chart must bump `version` (CI checks it).
+GHCR creates the package private; make it public in the package settings, or `helm registry
+login ghcr.io` with a token that has `read:packages` before pulling.
 
 ```sh
 helm upgrade --install artext oci://ghcr.io/dougefresher/charts/artex --version 0.2.1 -n artext -f my-values.yaml
