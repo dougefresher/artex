@@ -55,6 +55,22 @@ spec:
             - port: "443"
               protocol: TCP
     {{- end }}
+    {{- range .allowFQDNs }}
+    - toFQDNs:
+        {{- range .names }}
+        {{- if contains "*" . }}
+        - matchPattern: {{ . | quote }}
+        {{- else }}
+        - matchName: {{ . | quote }}
+        {{- end }}
+        {{- end }}
+      toPorts:
+        - ports:
+            {{- range .ports | default (list 443) }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
     {{- if .scanning.enabled }}
     - toCIDRSet:
         - cidr: 0.0.0.0/0

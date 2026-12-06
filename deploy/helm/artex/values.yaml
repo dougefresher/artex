@@ -165,6 +165,12 @@ cilium:
       matchLabels:
         k8s:io.kubernetes.pod.namespace: kube-system
         k8s-app: kube-dns
+    # Hosts the panel may reach by name. Rules match the IPs the pod itself resolved, so rotating
+    # load balancer and CDN addresses stay allowed. Names with * become matchPattern.
+    # Only restricts egress when scanning.enabled is false; otherwise world is already open.
+    allowFQDNs: []
+    #  - names: [app.example.com, "*.example.com"]
+    #    ports: [443] # default [443]
     # Target scanning from the panel (sandbox.mode=off). Internal ranges are always excluded.
     scanning:
       enabled: true
