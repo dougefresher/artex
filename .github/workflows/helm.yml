@@ -1,0 +1,35 @@
+name: helm
+
+# Fork-only workflow; kept out of ci.yml so upstream syncs never conflict on it.
+# Go sources are in the paths so a sync PR that renames an env var fails here.
+on:
+  pull_request:
+    paths:
+      - "deploy/helm/**"
+      - "**.go"
+      - ".github/workflows/helm.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/helm/**"
+      - "**.go"
+      - ".github/workflows/helm.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # helm and yq (mikefarah v4) are preinstalled on ubuntu-latest.
+      - run: helm version --short && yq --version
+      - run: deploy/helm/artex/ci/check-chart.sh
