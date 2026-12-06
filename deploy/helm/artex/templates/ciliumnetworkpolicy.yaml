@@ -55,9 +55,16 @@ spec:
             - port: "443"
               protocol: TCP
     {{- end }}
-    {{- range .allowFQDNs }}
+    {{- range $i, $e := .allowFQDNs }}
+    {{- /* An empty toFQDNs is dropped, leaving a ports-only rule that Cilium applies to every destination. */}}
+    {{- if not $e.names }}
+    {{- fail (printf "cilium.networkPolicy.allowFQDNs[%d].names must not be empty" $i) }}
+    {{- end }}
     - toFQDNs:
-        {{- range .names }}
+        {{- range $e.names }}
+        {{- if not . }}
+        {{- fail (printf "cilium.networkPolicy.allowFQDNs[%d].names has an empty name" $i) }}
+        {{- end }}
         {{- if contains "*" . }}
         - matchPattern: {{ . | quote }}
         {{- else }}
@@ -66,7 +73,7 @@ spec:
         {{- end }}
       toPorts:
         - ports:
-            {{- range .ports | default (list 443) }}
+            {{- range $e.ports | default (list 443) }}
             - port: {{ . | quote }}
               protocol: TCP
             {{- end }}
