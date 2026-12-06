@@ -54,8 +54,8 @@ with the `Chart.yaml` version, with a signed build provenance attestation. Publi
 are never overwritten: a PR that changes the chart must bump `version` (CI checks it).
 
 ```sh
-helm upgrade --install artext oci://ghcr.io/dougefresher/charts/artex --version 0.2.0 -n artext -f my-values.yaml
-gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.2.0 --repo dougefresher/artext
+helm upgrade --install artext oci://ghcr.io/dougefresher/charts/artex --version 0.2.1 -n artext -f my-values.yaml
+gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.2.1 --repo dougefresher/artext
 ```
 
 From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`

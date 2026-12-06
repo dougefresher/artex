@@ -85,6 +85,8 @@ jobs:
           name=$(yq .name "$chart/Chart.yaml")
           version=$(yq .version "$chart/Chart.yaml")
           printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          # attest-build-provenance (push-to-registry) reads the Docker credential store, not Helm's.
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           if helm show chart "oci://$registry/$name" --version "$version" >/dev/null 2>&1; then
             echo "::notice::$name $version already published; bump Chart.yaml version to publish"
             exit 0
