@@ -4,3 +4,4 @@
 *.bak
 *.tmp
 ci/
+values-test.yaml

@@ -33,3 +33,75 @@ jobs:
       # helm and yq (mikefarah v4) are preinstalled on ubuntu-latest.
       - run: helm version --short && yq --version
       - run: deploy/helm/artex/ci/check-chart.sh
+
+  # Published versions are immutable here, so a chart change without a version bump would
+  # never reach the registry.
+  version-bump:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Chart changes bump Chart.yaml version
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          chart=deploy/helm/artex
+          if git diff --quiet "$BASE" HEAD -- "$chart" ":!$chart/ci" ":!$chart/values-test.yaml" ":!$chart/README.md"; then
+            echo "chart unchanged"; exit 0
+          fi
+          old=$(git show "$BASE:$chart/Chart.yaml" | yq .version)
+          new=$(yq .version "$chart/Chart.yaml")
+          if [[ $old == "$new" ]]; then
+            echo "::error file=$chart/Chart.yaml::chart changed but version is still $old; bump it"
+            exit 1
+          fi
+          echo "version $old -> $new"
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: chart
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Sigstore signing of the provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Push chart to ghcr.io/<owner>/charts
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          chart=deploy/helm/artex
+          registry=ghcr.io/${OWNER,,}/charts
+          name=$(yq .name "$chart/Chart.yaml")
+          version=$(yq .version "$chart/Chart.yaml")
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          if helm show chart "oci://$registry/$name" --version "$version" >/dev/null 2>&1; then
+            echo "::notice::$name $version already published; bump Chart.yaml version to publish"
+            exit 0
+          fi
+          helm package "$chart" -d dist
+          out=$(helm push "dist/$name-$version.tgz" "oci://$registry" 2>&1)
+          echo "$out"
+          digest=$(grep -oE 'sha256:[0-9a-f]{64}' <<<"$out" | head -1)
+          [[ -n $digest ]] || { echo "::error::no digest in helm push output"; exit 1; }
+          {
+            echo "subject=$registry/$name"
+            echo "digest=$digest"
+          } >>"$GITHUB_OUTPUT"
+          echo "Published \`oci://$registry/$name\` \`$version\` \`$digest\`" >>"$GITHUB_STEP_SUMMARY"
+      - if: steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.subject }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
