@@ -18,7 +18,8 @@ on:
 
 concurrency:
   group: helm-${{ github.ref }}
-  cancel-in-progress: true
+  # Never on main: a cancelled publish can leave a pushed chart without its attestation.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -85,9 +86,21 @@ jobs:
           name=$(yq .name "$chart/Chart.yaml")
           version=$(yq .version "$chart/Chart.yaml")
           printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
-          if helm show chart "oci://$registry/$name" --version "$version" >/dev/null 2>&1; then
-            echo "::notice::$name $version already published; bump Chart.yaml version to publish"
-            exit 0
+          # attest-build-provenance (push-to-registry) reads the Docker credential store, not Helm's.
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          # Fail closed: only "not found" means unpublished. Treating any lookup error as absent
+          # would re-push and move an immutable version tag to a new digest.
+          if lookup=$(helm show chart "oci://$registry/$name" --version "$version" 2>&1 >/dev/null); then
+            # Re-attesting from this checkout would claim a build this run did not make.
+            if gh attestation verify "oci://$registry/$name:$version" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+              echo "::notice::$name $version already published and attested; bump Chart.yaml version to publish"
+              exit 0
+            fi
+            echo "::error::$name $version is published without a verifiable attestation; bump Chart.yaml version"
+            exit 1
+          elif [[ $lookup != *": not found"* ]]; then
+            echo "::error::registry lookup failed: $lookup"
+            exit 1
           fi
           helm package "$chart" -d dist
           out=$(helm push "dist/$name-$version.tgz" "oci://$registry" 2>&1)
