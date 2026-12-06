@@ -56,8 +56,8 @@ GHCR creates the package private; make it public in the package settings, or `he
 login ghcr.io` with a token that has `read:packages` before pulling.
 
 ```sh
-helm upgrade --install artext oci://ghcr.io/dougefresher/charts/artex --version 0.2.1 -n artext -f my-values.yaml
-gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.2.1 --repo dougefresher/artext
+helm upgrade --install artex oci://ghcr.io/dougefresher/charts/artex --version 0.2.1 -n artex -f my-values.yaml
+gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.2.1 --repo dougefresher/artex
 ```
 
 From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`
@@ -66,7 +66,7 @@ is ignored):
 ```sh
 cp deploy/helm/artex/ci/test-values.yaml deploy/helm/artex/values-test.yaml
 $EDITOR deploy/helm/artex/values-test.yaml
-helm upgrade --install artext deploy/helm/artex -n artext -f deploy/helm/artex/values-test.yaml
+helm upgrade --install artex deploy/helm/artex -n artex -f deploy/helm/artex/values-test.yaml
 ```
 
 Required values. `database.existingSecret` and `llm.gateway.baseURL` are always
@@ -75,15 +75,15 @@ is true (they feed its egress rules):
 
 ```yaml
 database:
-  existingSecret: artext-db-app
+  existingSecret: artex-db-app
   dsnKey: uri
-  endpointSelector: {cnpg.io/cluster: artext-db}
+  endpointSelector: {cnpg.io/cluster: artex-db}
 llm:
   gateway:
     baseURL: http://agw-pentest.agw-pentest.svc.cluster.local:8080/v1
     provider: openai
     model: gpt-6.1-sol
-    existingSecret: artext-llm-gateway
+    existingSecret: artex-llm-gateway
     apiKeyKey: API_KEY
     endpointSelector: {app.kubernetes.io/name: agentgateway-standalone}
     namespace: agw-pentest
@@ -103,7 +103,7 @@ inherit them. The startup log says `engine idle` when no key was found.
 First login: the server prints a one-time setup token while no admin password exists.
 
 ```sh
-kubectl -n artext logs deploy/artext | grep -i setup
+kubectl -n artex logs deploy/artex | grep -i setup
 ```
 
 ## Images
@@ -133,7 +133,7 @@ Secret managed outside the chart and back it up with the database:
 
 ```yaml
 secretKey:
-  existingSecret: artext-secret-key
+  existingSecret: artex-secret-key
   key: secret-key
 ```
 
@@ -228,8 +228,8 @@ Roll out in `monitor`, watch, then `enforce`:
 
 ```sh
 kubectl -n kube-system exec ds/tetragon -c tetragon -- \
-  tetra getevents -o compact --namespaces artext
-helm upgrade artext deploy/helm/artex -n artext -f deploy/helm/artex/values-test.yaml --set tetragon.mode=enforce
+  tetra getevents -o compact --namespaces artex
+helm upgrade artex deploy/helm/artex -n artex -f deploy/helm/artex/values-test.yaml --set tetragon.mode=enforce
 ```
 
 `no-escalation` may be too strict for tools that `unshare` (Chromium, some
@@ -242,10 +242,10 @@ Traefik:
 ```yaml
 ingressRoute:
   enabled: true
-  host: artext.example.com
+  host: artex.example.com
   entryPoints: [websecure]
-  middlewares: [{name: artext-ipallow}]
-  tls: {secretName: artext-tls}
+  middlewares: [{name: artex-ipallow}]
+  tls: {secretName: artex-tls}
   annotations:
     external-dns.kubernetes.io/target: example.com
 ```
@@ -259,7 +259,7 @@ Gateway API:
 httpRoute:
   enabled: true
   parentRefs: [{name: main, namespace: gateway, sectionName: https}]
-  hostnames: [artext.example.com]
+  hostnames: [artex.example.com]
 ```
 
 Set `trustedProxies` to the CIDR Traefik connects from (the pod network), or
@@ -277,9 +277,9 @@ extraTpl:
     metadata:
       name: '{{ include "artex.fullname" . }}-tls'
     spec:
-      secretName: artext-tls
+      secretName: artex-tls
       issuerRef: {name: issuer, kind: ClusterIssuer, group: cert-manager.io}
-      dnsNames: [artext.example.com]
+      dnsNames: [artex.example.com]
   - |
     apiVersion: traefik.io/v1alpha1
     kind: Middleware
