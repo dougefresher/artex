@@ -296,8 +296,8 @@ Set `"runtimeMode": "depth" | "coverage" | "both"` in `config.json` (template in
 Verify: `window.__API_RECON_PRELOAD__` exists; business paths do not fall back to `/login`.
 
 ```bash
-cd recon && npm ci --ignore-scripts
-node runtime_harvest.js config.json
+# puppeteer-core is preinstalled in the image (NODE_PATH); do not run npm.
+cd recon && node runtime_harvest.js config.json
 ```
 
 ### 3b — Coverage dynamic enumeration (mandatory)
