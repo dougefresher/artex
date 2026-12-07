@@ -290,6 +290,13 @@ RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "@playwright/cli@
 # directory (server/execpriv_unix.go); the browsers installed above stay in root's
 # cache, which /root's 0711 lets the executor reach.
 ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+# api-recon's Node deps, installed at build time so tasks never run npm (no
+# registry egress at runtime). The agent runs adapted copies of the scripts from
+# the task workspace, outside this tree, so they resolve modules via NODE_PATH.
+COPY skills/api-recon/scripts/package.json skills/api-recon/scripts/package-lock.json /opt/api-recon/
+RUN npm ci --prefix /opt/api-recon --ignore-scripts --omit=dev --no-audit --no-fund \
+    && npm cache clean --force
+ENV NODE_PATH=/opt/api-recon/node_modules
 WORKDIR /app
 # A passwd and group entry for the agent executor (the default -exec-uid and
 # -exec-gid, 10001). Agent processes and stdio MCP servers run as that uid, and

@@ -11,7 +11,7 @@
  *   2. interceptor gate-> rewrite the "unauthorized" code field to success
  *   3. content gate   -> stub the menu/permission endpoint with a full-feature payload
  *
- * Requires puppeteer-core + a system Chromium.  ( cd scripts && npm ci --ignore-scripts )
+ * Requires puppeteer-core + a system Chromium.  (puppeteer-core is preinstalled in the image via NODE_PATH)
  *
  * config.json schema (all fields optional except baseUrl):
  * {
@@ -38,7 +38,7 @@ const path = require('path');
 
 let puppeteer;
 try { puppeteer = require('puppeteer-core'); }
-catch (e) { console.error("[!] run `npm ci --ignore-scripts` in the scripts/ dir first (needs puppeteer-core)"); process.exit(1); }
+catch (e) { console.error("[!] puppeteer-core not found; it is preinstalled in the ARTEX image via NODE_PATH, check that NODE_PATH is set"); process.exit(1); }
 
 function loadCfg(p) {
   const c = JSON.parse(fs.readFileSync(p, 'utf8'));
