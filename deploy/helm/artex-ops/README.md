@@ -64,9 +64,9 @@ From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`v
 is ignored):
 
 ```sh
-cp deploy/helm/artex/ci/test-values.yaml deploy/helm/artex/values-test.yaml
-$EDITOR deploy/helm/artex/values-test.yaml
-helm upgrade --install artex deploy/helm/artex -n artex -f deploy/helm/artex/values-test.yaml
+cp deploy/helm/artex-ops/ci/test-values.yaml deploy/helm/artex-ops/values-test.yaml
+$EDITOR deploy/helm/artex-ops/values-test.yaml
+helm upgrade --install artex deploy/helm/artex-ops -n artex -f deploy/helm/artex-ops/values-test.yaml
 ```
 
 Required values. `database.existingSecret` and `llm.gateway.baseURL` are always
@@ -229,7 +229,7 @@ Roll out in `monitor`, watch, then `enforce`:
 ```sh
 kubectl -n kube-system exec ds/tetragon -c tetragon -- \
   tetra getevents -o compact --namespaces artex
-helm upgrade artex deploy/helm/artex -n artex -f deploy/helm/artex/values-test.yaml --set tetragon.mode=enforce
+helm upgrade artex deploy/helm/artex-ops -n artex -f deploy/helm/artex-ops/values-test.yaml --set tetragon.mode=enforce
 ```
 
 `no-escalation` may be too strict for tools that `unshare` (Chromium, some
