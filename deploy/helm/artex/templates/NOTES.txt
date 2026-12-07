@@ -1,19 +1,37 @@
-ARTEX {{ .Chart.AppVersion }} deployed as {{ include "artex.fullname" . }} (sandbox.mode={{ .Values.sandbox.mode }}).
+{{- $full := include "artex.fullname" . -}}
+ARTEX is deployed in namespace {{ .Release.Namespace }}.
 
-First login: the server prints a one-time setup token while no admin password exists:
-  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "artex.fullname" . }} | grep -i setup
+1. Open the console:
 
-Agent isolation status (must be "isolated"):
-  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "artex.fullname" . }} | grep -i isolation
-{{- if .Values.tetragon.enabled }}
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $full }}-panel 8787:{{ .Values.panel.service.port }}
 
-Tetragon policies are in {{ .Values.tetragon.mode }} mode.
-{{- if eq .Values.tetragon.mode "monitor" }} Watch for hits, then set tetragon.mode=enforce:
-  kubectl -n kube-system exec ds/tetragon -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
+   then browse to http://127.0.0.1:8787
+
+2. First start only: the one-time setup token for the /setup page is in the panel log:
+
+   kubectl -n {{ .Release.Namespace }} logs deploy/{{ $full }}-panel | grep "Setup token"
+
+3. Agent commands run in per-task pods the runner creates in this namespace:
+
+   kubectl -n {{ .Release.Namespace }} get pods -l artex.managed_by=artex-runner
+
+   Helm does not track them. Before `helm uninstall`, delete them:
+
+   kubectl -n {{ .Release.Namespace }} delete pods,services,networkpolicies -l artex.managed_by=artex-runner
+
+   The runner proves each task's NetworkPolicies in effect before the first
+   command: without a CNI that enforces NetworkPolicy, tasks fail instead of
+   running unisolated. Set the kubelet podPidsLimit: the pod API has no PID limit.
+
+   The admission policies refuse every egress proxy pod while the kubernetes
+   Service IP (kubectl get svc kubernetes -n default) lies outside
+   sandbox.clusterCIDRs and networkPolicy.apiServerCIDRs.
+{{- if not .Values.networkPolicy.enabled }}
+
+NOTE: networkPolicy.enabled=false. The panel and database are not
+network-restricted; the runner and the task pods still are.
 {{- end }}
-{{- end }}
-{{- if not .Values.secretKey.existingSecret }}
+{{- if and .Values.ingress.enabled (not .Values.ingress.tls) }}
 
-WARNING: secret.key lives only on the keys PVC. Losing it makes every credential sealed in
-PostgreSQL unreadable. Set secretKey.existingSecret and back it up with the database.
+WARNING: the ingress has no TLS: logins and the setup token travel in clear text.
 {{- end }}

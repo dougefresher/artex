@@ -1,115 +1,177 @@
-{{- define "artex.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
+{{/* Release-scoped base name for every object. 40 characters leave room for
+     the suffixes and for the admission policy names. */}}
 {{- define "artex.fullname" -}}
-{{- if .Values.fullnameOverride -}}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- if contains .Chart.Name .Release.Name -}}
+{{- .Release.Name | trunc 40 | trimSuffix "-" -}}
 {{- else -}}
-{{- $name := default .Chart.Name .Values.nameOverride -}}
-{{- if contains $name .Release.Name -}}
-{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
-{{- else -}}
-{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
+{{- printf "%s-%s" .Release.Name .Chart.Name | trunc 40 | trimSuffix "-" -}}
 {{- end -}}
 {{- end -}}
 
-{{- define "artex.chart" -}}
-{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{/* Selector labels of one component: include "artex.selector" (list . "panel").
+     They never change, so Deployment and StatefulSet selectors stay valid on upgrade. */}}
+{{- define "artex.selector" -}}
+{{- $root := index . 0 -}}
+app.kubernetes.io/name: {{ $root.Chart.Name }}
+app.kubernetes.io/instance: {{ $root.Release.Name }}
+app.kubernetes.io/component: {{ index . 1 }}
 {{- end -}}
 
-{{- define "artex.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "artex.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: panel
-{{- end -}}
-
+{{/* All labels of one component: include "artex.labels" (list . "panel"). */}}
 {{- define "artex.labels" -}}
-helm.sh/chart: {{ include "artex.chart" . }}
-{{ include "artex.selectorLabels" . }}
-app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- $root := index . 0 -}}
+{{ include "artex.selector" . }}
+{{- with $root.Values.images.tag }}
+app.kubernetes.io/version: {{ . | quote }}
+{{- end }}
+app.kubernetes.io/part-of: artex
+app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version | replace "+" "_" }}
 {{- end -}}
 
-{{- define "artex.serviceAccountName" -}}
-{{- if .Values.serviceAccount.create -}}
-{{- default (include "artex.fullname" .) .Values.serviceAccount.name -}}
-{{- else -}}
-{{- default "default" .Values.serviceAccount.name -}}
-{{- end -}}
-{{- end -}}
-
+{{/* Image reference: include "artex.image" (list . .Values.images.runner). The
+     tag comes from the image or from images.tag; a digest pins it instead. The
+     runner images of 0.7.1 and older have no Kubernetes backend, so there is no
+     default tag. */}}
 {{- define "artex.image" -}}
-{{- if .Values.image.digest -}}
-{{- printf "%s@%s" .Values.image.repository .Values.image.digest -}}
+{{- $root := index . 0 -}}
+{{- $img := index . 1 -}}
+{{- if $img.digest -}}
+{{- printf "%s@%s" $img.repository $img.digest -}}
 {{- else -}}
-{{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
+{{- $msg := printf "%s needs a tag: set images.tag to an ARTEX release with the Kubernetes sandbox backend (after 0.7.1), or a tag or digest for this image" $img.repository -}}
+{{- printf "%s:%s" $img.repository (required $msg ($img.tag | default $root.Values.images.tag)) -}}
 {{- end -}}
 {{- end -}}
 
-{{/* Renders a list of objects-or-strings through tpl, one YAML document each. */}}
-{{- define "artex.renderTpl" -}}
-{{- $ctx := .ctx -}}
-{{- range .items }}
----
-{{- if typeIs "string" . }}
-{{ tpl . $ctx }}
-{{- else }}
-{{ tpl (toYaml .) $ctx }}
+{{- define "artex.secretName" -}}
+{{- required "existingSecret is required: create a Secret with POSTGRES_PASSWORD and ARTEX_RUNNER_TOKEN (see values.yaml) and set its name" .Values.existingSecret -}}
+{{- end -}}
+
+{{- define "artex.dataClaim" -}}
+{{- .Values.persistence.data.existingClaim | default (printf "%s-data" (include "artex.fullname" .)) -}}
+{{- end -}}
+
+{{- define "artex.keysClaim" -}}
+{{- .Values.persistence.keys.existingClaim | default (printf "%s-keys" (include "artex.fullname" .)) -}}
+{{- end -}}
+
+{{- define "artex.sandboxClaim" -}}
+{{- .Values.persistence.sandbox.existingClaim | default (printf "%s-sandbox" (include "artex.fullname" .)) -}}
+{{- end -}}
+
+{{/* Non-empty when the sandbox volume is ReadWriteOnce: the panel, the runner
+     and every task pod must then run on one node. */}}
+{{- define "artex.pinToNode" -}}
+{{- if eq .Values.persistence.sandbox.accessMode "ReadWriteOnce" -}}true{{- end -}}
+{{- end -}}
+
+{{/* ARTEX_KUBE_CLUSTER_CIDRS: sandbox.clusterCIDRs plus the API server addresses,
+     which on managed clusters often lie outside the node range. Both are
+     required (the schema also refuses them empty): without them the runner
+     could reach any address on 443 and 6443, and the panel every private range. */}}
+{{- define "artex.clusterCIDRs" -}}
+{{- $c := .Values.sandbox.clusterCIDRs -}}
+{{- $a := .Values.networkPolicy.apiServerCIDRs -}}
+{{- if not $c -}}
+{{- fail "sandbox.clusterCIDRs is required: the cluster's pod, service and node CIDRs, which no task scope may open (see values.yaml for how to find them)" -}}
+{{- end -}}
+{{- if not $a -}}
+{{- fail "networkPolicy.apiServerCIDRs is required: the kubernetes Service IP (kubectl get svc kubernetes -n default) and the API server endpoint addresses (kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes)" -}}
+{{- end -}}
+{{- join "," (uniq (concat $c $a)) -}}
+{{- end -}}
+
+{{/* 2 to the power n, as a string. */}}
+{{- define "artex.pow2" -}}
+{{- $r := 1 -}}{{- range until (int .) -}}{{- $r = mul $r 2 -}}{{- end -}}{{- $r -}}
+{{- end -}}
+
+{{/* An IPv4 CIDR as "<masked address as an integer>/<prefix length>". */}}
+{{- define "artex.v4" -}}
+{{- $p := splitList "/" . -}}
+{{- $o := splitList "." (index $p 0) -}}
+{{- $bits := atoi (index $p 1) -}}
+{{- $a := add (mul (atoi (index $o 0)) 16777216) (mul (atoi (index $o 1)) 65536) (mul (atoi (index $o 2)) 256) (atoi (index $o 3)) -}}
+{{- $s := atoi (include "artex.pow2" (sub 32 $bits)) -}}
+{{- printf "%d/%d" (mul (div $a $s) $s) $bits -}}
+{{- end -}}
+
+{{/* NAT64 form of an IPv4 CIDR, as nat64Prefix in sandbox/kube.go: the masked
+     address in the low 32 bits of 64:ff9b::/96 (RFC 6052), prefix length 96
+     plus the IPv4 one, written as netip.Prefix.String writes it. */}}
+{{- define "artex.nat64" -}}
+{{- $v := splitList "/" (include "artex.v4" .) -}}
+{{- $a := atoi (index $v 0) -}}
+{{- $hi := div $a 65536 -}}
+{{- $lo := mod $a 65536 -}}
+{{- $bits := add 96 (atoi (index $v 1)) -}}
+{{- if $hi -}}{{ printf "64:ff9b::%x:%x/%d" $hi $lo $bits }}
+{{- else if $lo -}}{{ printf "64:ff9b::%x/%d" $lo $bits }}
+{{- else -}}{{ printf "64:ff9b::/%d" $bits }}{{- end -}}
+{{- end -}}
+
+{{/* The address lists NewKubernetesBackend (sandbox/kube.go) builds, from the
+     same values, as JSON. "denied": the egress proxy's internet rule excepts
+     DefaultProxyDeniedCIDRs, then each IPv4 entry of kubeNeverCIDRs, the
+     cluster CIDRs and sandbox.proxyDeniedCIDRs not inside an earlier one.
+     "never" (ARTEX_NEVER_CIDRS): no task scope opens kubeNeverCIDRs, the
+     cluster CIDRs and the NAT64 form of each denied range. The backend also
+     adds the kubernetes Service IP when no cluster CIDR holds it: list it in
+     networkPolicy.apiServerCIDRs. */}}
+{{- define "artex.sandboxRanges" -}}
+{{- $never := list "0.0.0.0/8" "127.0.0.0/8" "169.254.0.0/16" "168.63.129.16/32" "100.100.100.200/32" "::/128" "::1/128" "::ffff:0.0.0.0/96" "fe80::/10" "fd00:ec2::254/128" "fd20:ce::254/128" -}}
+{{- $never = concat $never (splitList "," (include "artex.clusterCIDRs" .)) -}}
+{{- $denied := list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "100.100.100.200/32" "127.0.0.0/8" "168.63.129.16/32" "169.254.0.0/16" "172.16.0.0/12" "192.168.0.0/16" "224.0.0.0/4" "240.0.0.0/4" -}}
+{{- range $p := concat $never .Values.sandbox.proxyDeniedCIDRs -}}
+{{- if not (contains ":" $p) -}}
+{{- $pv := splitList "/" (include "artex.v4" $p) -}}
+{{- $inside := false -}}
+{{- range $denied -}}
+{{- $dv := splitList "/" (include "artex.v4" .) -}}
+{{- $s := atoi (include "artex.pow2" (sub 32 (atoi (index $dv 1)))) -}}
+{{- if and (le (atoi (index $dv 1)) (atoi (index $pv 1))) (eq (div (atoi (index $pv 0)) $s) (div (atoi (index $dv 0)) $s)) -}}{{- $inside = true -}}{{- end -}}
+{{- end -}}
+{{- if not $inside -}}
+{{- $a := atoi (index $pv 0) -}}
+{{- $denied = append $denied (printf "%d.%d.%d.%d/%s" (div $a 16777216) (mod (div $a 65536) 256) (mod (div $a 256) 256) (mod $a 256) (index $pv 1)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $denied -}}{{- $never = append $never (include "artex.nat64" .) -}}{{- end -}}
+{{- dict "never" $never "denied" $denied | toJson -}}
+{{- end -}}
+
+{{/* NetworkPolicy egress rule to the cluster DNS pods. */}}
+{{- define "artex.dnsEgress" -}}
+- to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.sandbox.dns.namespace }}
+      podSelector:
+        matchLabels:
+          {{- toYaml .Values.sandbox.dns.podLabels | nindent 10 }}
+  ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+{{- end -}}
+
+{{/* imagePullSecrets of the chart's own pods; task pods never get one. */}}
+{{- define "artex.pullSecrets" -}}
+{{- with .Values.images.pullSecrets -}}
+imagePullSecrets:
+{{- range . }}
+  - name: {{ . }}
 {{- end }}
-{{- end }}
-{{- end -}}
-
-{{/* Takes (dict "root" $ "override" bool). override: the policy uses Override on a security_*
-     kprobe, which Tetragon refuses under kprobe_multi (generickprobe.go validateOverride). */}}
-{{- define "artex.tetragonOptions" -}}
-options:
-  - name: policy-mode
-    value: {{ .root.Values.tetragon.mode | quote }}
-  {{- if .override }}
-  - name: disable-kprobe-multi
-    value: "true"
-  {{- end }}
-podSelector:
-  matchLabels:
-    {{- include "artex.selectorLabels" .root | nindent 4 }}
-{{- end -}}
-
-{{/* ARTEX reads the key from a provider-specific variable (agent/provider.go FromEnv);
-     ARTEX_LLM_API_KEY is only used by bedrock-gateway. A wrong name leaves the engine idle. */}}
-{{- define "artex.llmKeyEnv" -}}
-{{- $p := .Values.llm.gateway.provider -}}
-{{- if has $p (list "openai" "openai-responses") -}}OPENAI_API_KEY
-{{- else if eq $p "anthropic" -}}ANTHROPIC_API_KEY
-{{- else if eq $p "bedrock-gateway" -}}ARTEX_LLM_API_KEY
 {{- end -}}
 {{- end -}}
 
-{{- define "artex.validate" -}}
-{{- $prov := .Values.llm.gateway.provider -}}
-{{- if not (has $prov (list "openai" "openai-responses" "anthropic" "bedrock-gateway" "ollama")) -}}
-{{- fail "llm.gateway.provider must be one of openai, openai-responses, anthropic, bedrock-gateway, ollama" -}}
-{{- end -}}
-{{- if and .Values.llm.gateway.existingSecret (eq $prov "ollama") -}}
-{{- fail "llm.gateway.existingSecret is ignored by provider ollama (ARTEX never sends a key to it)" -}}
-{{- end -}}
-{{- if ne .Values.sandbox.mode "off" -}}
-{{- fail "sandbox.mode=kube needs the artex-runner KubeBackend, which does not exist yet; use sandbox.mode=off" -}}
-{{- end -}}
-{{- if not .Values.database.existingSecret -}}
-{{- fail "database.existingSecret is required (a Secret with a libpq URI, e.g. the CNPG <cluster>-app Secret)" -}}
-{{- end -}}
-{{- if not .Values.llm.gateway.baseURL -}}
-{{- fail "llm.gateway.baseURL is required: this chart only supports LLM access through a gateway" -}}
-{{- end -}}
-{{- if not (has .Values.tetragon.mode (list "monitor" "enforce")) -}}
-{{- fail "tetragon.mode must be monitor or enforce" -}}
-{{- end -}}
-{{- if and .Values.cilium.networkPolicy.enabled (not .Values.llm.gateway.endpointSelector) (not .Values.llm.gateway.fqdns) -}}
-{{- fail "cilium.networkPolicy needs llm.gateway.endpointSelector or llm.gateway.fqdns, otherwise the panel cannot reach the gateway" -}}
-{{- end -}}
-{{- if and .Values.cilium.networkPolicy.enabled (not .Values.database.endpointSelector) -}}
-{{- fail "cilium.networkPolicy needs database.endpointSelector, otherwise the panel cannot reach PostgreSQL" -}}
-{{- end -}}
+{{/* A string map as a CEL literal. The schema keeps quotes out of the
+     values. */}}
+{{- define "artex.celMap" -}}
+{{- $l := list -}}
+{{- range $k, $v := . -}}{{- $l = append $l (printf "'%s': '%s'" $k $v) -}}{{- end -}}
+{{ "{" }}{{ join ", " $l }}{{ "}" }}
 {{- end -}}
