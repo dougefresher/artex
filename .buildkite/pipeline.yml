@@ -29,7 +29,7 @@ steps:
         DOCKERFILE="Dockerfile.$${TARGET}"
       fi
 
-      SHORT_SHA="$${BUILDKITE_COMMIT:0:7}"
+      SHORT_SHA="$$(printf '%s' "$$BUILDKITE_COMMIT" | cut -c1-7)"
       IMAGE="$${DOCKER_REGISTRY}/artex$${SUFFIX}"
       BUILDER="bk-$${BUILDKITE_JOB_ID}"
       trap 'docker buildx rm "$$BUILDER" >/dev/null 2>&1 || true' EXIT
