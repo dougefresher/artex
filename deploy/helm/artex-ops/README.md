@@ -150,6 +150,18 @@ pinned to the node where the volumes were provisioned; choose it explicitly with
 bit ARTEX refuses to start, because uid 10001 could swap `/tmp/norma`, which root
 writes background-task output into.
 
+`initContainers` appends raw containers after it, rendered through `tpl` (same
+mechanics as `extraTpl`), so they can reuse the panel image and the chart's volumes:
+
+```yaml
+initContainers:
+  - name: seed
+    image: '{{ include "artex.image" . }}'
+    command: [sh, -c, "cp -rn /seed/. /app/data/"]
+    volumeMounts:
+      - {name: data, mountPath: /app/data}
+```
+
 The Deployment uses `Recreate` with one replica. Do not scale it.
 
 ## Cilium
