@@ -132,6 +132,8 @@ topologySpreadConstraints: []
 priorityClassName: ""
 terminationGracePeriodSeconds: 60
 
+# Raw Container list run after the built-in tmp-sticky init container, rendered through tpl.
+initContainers: []
 extraVolumes: []
 extraVolumeMounts: []
 
