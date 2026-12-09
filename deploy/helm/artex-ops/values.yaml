@@ -173,6 +173,12 @@ cilium:
     allowFQDNs: []
     #  - names: [app.example.com, "*.example.com"]
     #    ports: [443] # default [443]
+    # Names the panel may resolve; every other lookup gets REFUSED at the Cilium DNS proxy, which
+    # closes DNS exfiltration ($(secret).attacker.example). Empty = "*" while scanning.enabled,
+    # otherwise **.<clusterDomain> (Cilium "*." matches one label only) plus allowFQDNs and
+    # llm.gateway.fqdns names. Needs Cilium >= 1.19 for "**.".
+    dnsAllow: []
+    clusterDomain: cluster.local
     # Target scanning from the panel (sandbox.mode=off). Internal ranges are always excluded.
     scanning:
       enabled: true

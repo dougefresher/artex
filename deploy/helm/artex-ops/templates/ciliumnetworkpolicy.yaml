@@ -28,7 +28,7 @@ spec:
               protocol: ANY
           rules:
             dns:
-              - matchPattern: "*"
+              {{- include "artex.dnsAllow" $ | nindent 14 }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $.Values.database.namespace | default $ns }}
@@ -94,3 +94,24 @@ spec:
     {{- end }}
 {{- end }}
 {{- end }}
+
+{{- define "artex.dnsAllow" -}}
+{{- $np := .Values.cilium.networkPolicy -}}
+{{- $names := $np.dnsAllow -}}
+{{- if not $names -}}
+{{- if $np.scanning.enabled -}}
+{{- $names = list "*" -}}
+{{- else -}}
+{{- $names = list (printf "**.%s" (.Values.cilium.networkPolicy.clusterDomain | default "cluster.local")) -}}
+{{- range $np.allowFQDNs }}{{ $names = concat $names .names }}{{ end -}}
+{{- range .Values.llm.gateway.fqdns }}{{ $names = append $names (.matchName | default .matchPattern) }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- range uniq $names }}
+{{- if contains "*" . }}
+- matchPattern: {{ . | quote }}
+{{- else }}
+- matchName: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end -}}
