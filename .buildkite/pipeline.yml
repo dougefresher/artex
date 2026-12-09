@@ -1,0 +1,90 @@
+steps:
+  - label: ":docker: artex ({{matrix}})"
+    agents:
+      queue: "docker"
+    image: "packages.buildkite.com/dougefresher/docker/runner:latest"
+    concurrency: 2
+    concurrency_group: "jcouch/buildkit"
+    matrix:
+      - "panel"
+      - "runner"
+      - "worker"
+      - "egress-proxy"
+    command: |
+      set -euo pipefail
+
+      : "$${DOCKER_REGISTRY:?DOCKER_REGISTRY is required}"
+      : "$${BUILDKIT_HOST:?BUILDKIT_HOST is required}"
+      : "$${BUILDKIT_TLS_SERVERNAME:?BUILDKIT_TLS_SERVERNAME is required}"
+      : "$${BUILDKIT_TLS_CACERT:?BUILDKIT_TLS_CACERT is required}"
+      : "$${BUILDKIT_TLS_CERT:?BUILDKIT_TLS_CERT is required}"
+      : "$${BUILDKIT_TLS_KEY:?BUILDKIT_TLS_KEY is required}"
+
+      TARGET="{{matrix}}"
+      if [ "$$TARGET" = "panel" ]; then
+        SUFFIX=""
+        DOCKERFILE="Dockerfile"
+      else
+        SUFFIX="-$${TARGET}"
+        DOCKERFILE="Dockerfile.$${TARGET}"
+      fi
+
+      SHORT_SHA="$$(printf '%s' "$$BUILDKITE_COMMIT" | cut -c1-7)"
+      IMAGE="$${DOCKER_REGISTRY}/artex$${SUFFIX}"
+      BUILDER="bk-$${BUILDKITE_JOB_ID}"
+      trap 'docker buildx rm "$$BUILDER" >/dev/null 2>&1 || true' EXIT
+
+      docker buildx create \
+        --name "$$BUILDER" \
+        --driver remote \
+        --driver-opt "servername=$${BUILDKIT_TLS_SERVERNAME}" \
+        --driver-opt "cacert=$${BUILDKIT_TLS_CACERT}" \
+        --driver-opt "cert=$${BUILDKIT_TLS_CERT}" \
+        --driver-opt "key=$${BUILDKIT_TLS_KEY}" \
+        "$$BUILDKIT_HOST" >/dev/null
+
+      # Build before minting the 300s OIDC token so slow builds don't expire before push.
+      docker buildx build \
+        --builder "$$BUILDER" \
+        --progress=plain \
+        --file "$$DOCKERFILE" \
+        --platform "$${IMAGE_PLATFORMS:-linux/amd64}" \
+        --build-arg "ARTEX_VERSION=sha-$${BUILDKITE_COMMIT}" \
+        --build-arg "ARTEX_REVISION=$${BUILDKITE_COMMIT}" \
+        .
+
+      IS_PR="$${BUILDKITE_PULL_REQUEST:-false}"
+      if [ "$${BUILDKITE_BRANCH:-}" = "main" ] && [ "$$IS_PR" = "false" ]; then
+        if [ -n "$${BUILDKITE_ORGANIZATION_SLUG:-}" ]; then
+          case "$$DOCKER_REGISTRY" in
+            packages.buildkite.com/"$${BUILDKITE_ORGANIZATION_SLUG}"/*)
+              OIDC_TOKEN="$$(/workspace/buildkite-agent oidc request-token \
+                --audience "https://$${DOCKER_REGISTRY}" \
+                --lifetime 300)"
+              : "$${OIDC_TOKEN:?failed to mint Buildkite OIDC token}"
+              printf '%s' "$$OIDC_TOKEN" | docker login "$$DOCKER_REGISTRY" -u buildkite --password-stdin
+              ;;
+          esac
+        fi
+
+        docker buildx build \
+          --builder "$$BUILDER" \
+          --progress=plain \
+          --file "$$DOCKERFILE" \
+          --platform "$${IMAGE_PLATFORMS:-linux/amd64}" \
+          --build-arg "ARTEX_VERSION=sha-$${BUILDKITE_COMMIT}" \
+          --build-arg "ARTEX_REVISION=$${BUILDKITE_COMMIT}" \
+          --provenance=true \
+          --sbom=true \
+          --metadata-file /tmp/meta.json \
+          --push \
+          -t "$${IMAGE}:sha-$${SHORT_SHA}" \
+          -t "$${IMAGE}:$${BUILDKITE_BRANCH}" \
+          .
+
+        DIGEST="$$(jq -r '."containerimage.digest"' /tmp/meta.json)"
+        /workspace/buildkite-agent annotate --style info --context "image-$${TARGET}" \
+          "### \`$${IMAGE}\`
+      - \`sha-$${SHORT_SHA}\`, \`$${BUILDKITE_BRANCH}\`
+      - \`$${DIGEST}\`"
+      fi
