@@ -43,6 +43,16 @@ steps:
         --driver-opt "key=$${BUILDKIT_TLS_KEY}" \
         "$$BUILDKIT_HOST" >/dev/null
 
+      # Build before minting the 300s OIDC token so slow builds don't expire before push.
+      docker buildx build \
+        --builder "$$BUILDER" \
+        --progress=plain \
+        --file "$$DOCKERFILE" \
+        --platform "$${IMAGE_PLATFORMS:-linux/amd64}" \
+        --build-arg "ARTEX_VERSION=sha-$${BUILDKITE_COMMIT}" \
+        --build-arg "ARTEX_REVISION=$${BUILDKITE_COMMIT}" \
+        .
+
       IS_PR="$${BUILDKITE_PULL_REQUEST:-false}"
       if [ "$${BUILDKITE_BRANCH:-}" = "main" ] && [ "$$IS_PR" = "false" ]; then
         if [ -n "$${BUILDKITE_ORGANIZATION_SLUG:-}" ]; then
@@ -77,13 +87,4 @@ steps:
           "### \`$${IMAGE}\`
       - \`sha-$${SHORT_SHA}\`, \`$${BUILDKITE_BRANCH}\`
       - \`$${DIGEST}\`"
-      else
-        docker buildx build \
-          --builder "$$BUILDER" \
-          --progress=plain \
-          --file "$$DOCKERFILE" \
-          --platform "$${IMAGE_PLATFORMS:-linux/amd64}" \
-          --build-arg "ARTEX_VERSION=sha-$${BUILDKITE_COMMIT}" \
-          --build-arg "ARTEX_REVISION=$${BUILDKITE_COMMIT}" \
-          .
       fi
