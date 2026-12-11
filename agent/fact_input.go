@@ -11,6 +11,14 @@ import (
 // Match strings.TrimSpace, including Unicode whitespace, in the published schema.
 const factWhitespace = "\t\n\v\f\r \u0085   -     　"
 
+// factASCIISpace is the ASCII subset of factWhitespace. Some OpenAI-compatible
+// gateways rewrite tool schemas before the model, and a pattern whose negated
+// character class lists non-ASCII whitespace makes them answer with an empty
+// completion instead of an error, so the summary pattern below stays in ASCII.
+// The handler still refuses every whitespace-only summary via strings.TrimSpace,
+// so the pattern loses no enforcement.
+const factASCIISpace = "\t\n\v\f\r "
+
 func factAssetIDSchema() map[string]any {
 	return map[string]any{
 		"type": []string{"integer", "string"}, "minimum": 1,
@@ -27,6 +35,7 @@ func factItemSchema() map[string]any {
 		"checkpoint":        str("Remaining steps and already-observed progress for incomplete work."),
 		"revisit_condition": str("Concrete external prerequisite needed to revisit blocked work."),
 		"test_dimension":    str("Specific dimension actually tested."),
+		"observation_scope": factObservationScopeSchema(),
 		"summary":           str("Required: a non-empty one-sentence summary of this conclusion."),
 		"intent_id":         idp("The intent that produced this fact. Omit it to link the fact to the intent this worker is running; a batch may name a different intent per item."),
 		"detail":            str("Details of this fact, including all related observations."),
@@ -41,7 +50,7 @@ func factItemSchema() map[string]any {
 	// Ollama and llama.cpp reject unanchored patterns, and "." stops at line
 	// ends there, so spell out "contains a non-whitespace character" with
 	// anchors and character classes only.
-	summary["pattern"] = "^[" + factWhitespace + "]*[^" + factWhitespace + "]([" + factWhitespace + "]|[^" + factWhitespace + "])*$"
+	summary["pattern"] = "^[" + factASCIISpace + "]*[^" + factASCIISpace + "]([" + factASCIISpace + "]|[^" + factASCIISpace + "])*$"
 	schema["additionalProperties"] = false
 	return schema
 }
@@ -182,9 +191,13 @@ func exactFactFields(in json.RawMessage, topLevel bool) (map[string]json.RawMess
 	if fields == nil {
 		return nil, fmt.Errorf("record_fact input and each fact must be objects")
 	}
-	for name := range fields {
+	for name, raw := range fields {
 		switch name {
 		case "summary", "detail", "evidence", "confidence", "source", "intent_id", "asset_ids", "tested_asset_ids", "outcome", "checkpoint", "revisit_condition", "test_dimension":
+		case "observation_scope":
+			if err := exactObservationScopeFields(raw); err != nil {
+				return nil, err
+			}
 		case "facts":
 			if !topLevel {
 				return nil, fmt.Errorf("unknown field %q", name)
