@@ -8,11 +8,6 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# off: agent commands run in the panel pod as uid 10001 (ARTEX privilege drop + Tetragon).
-# kube: per-task worker pods via artex-runner KubeBackend (not implemented yet; the chart refuses to render).
-sandbox:
-  mode: "off"
-
 # External PostgreSQL only. The Secret must hold a full libpq URI (CNPG <cluster>-app `uri` works as-is).
 database:
   existingSecret: ""
@@ -50,11 +45,9 @@ env: {}                 # extra plain env, e.g. {ARTEX_NOISE_PROFILE: quiet}
 extraEnv: []            # raw EnvVar list
 extraEnvFrom: []
 
-args:
-  - -addr
-  - :8787
-  - -proxy
-  - 127.0.0.1:8788
+# Panel HTTP port: container port, Cilium ingress and the Tetragon agent-no-panel-api rule.
+port: 8787
+extraArgs: []           # appended to -addr :<port> -proxy 127.0.0.1:8788
 
 persistence:
   data:
@@ -179,7 +172,7 @@ cilium:
     # llm.gateway.fqdns names. Needs Cilium >= 1.19 for "**.".
     dnsAllow: []
     clusterDomain: cluster.local
-    # Target scanning from the panel (sandbox.mode=off). Internal ranges are always excluded.
+    # Target scanning from the panel. Internal ranges are always excluded.
     scanning:
       enabled: true
       exceptCIDRs:
@@ -196,6 +189,8 @@ tetragon:
   enabled: true
   mode: monitor          # monitor | enforce (spec.options policy-mode values)
   serverBinary: /app/artex
+  # Every policy also takes `mode`, overriding tetragon.mode for that policy alone, e.g. to
+  # roll a new one out in monitor while the rest enforce.
   policies:
     protectSecrets:
       enabled: true
@@ -204,6 +199,8 @@ tetragon:
     protectProcMem:
       enabled: true
     agentNoDB:
+      enabled: true
+    agentNoPanelAPI:
       enabled: true
     noEscalation:
       enabled: true

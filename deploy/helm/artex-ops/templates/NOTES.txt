@@ -1,4 +1,4 @@
-ARTEX {{ .Chart.AppVersion }} deployed as {{ include "artex.fullname" . }} (sandbox.mode={{ .Values.sandbox.mode }}).
+ARTEX {{ .Chart.AppVersion }} deployed as {{ include "artex.fullname" . }}.
 
 First login: the server prints a one-time setup token while no admin password exists:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "artex.fullname" . }} | grep -i setup
@@ -8,7 +8,15 @@ Agent isolation status (must be "isolated"):
 {{- if .Values.tetragon.enabled }}
 
 Tetragon policies are in {{ .Values.tetragon.mode }} mode.
-{{- if eq .Values.tetragon.mode "monitor" }} Watch for hits, then set tetragon.mode=enforce:
+{{- $monitor := eq .Values.tetragon.mode "monitor" }}
+{{- range $name, $p := .Values.tetragon.policies }}
+{{- if and $p.enabled $p.mode (ne $p.mode $.Values.tetragon.mode) }}
+{{- if eq $p.mode "monitor" }}{{ $monitor = true }}{{ end }}
+  except {{ $name }}: {{ $p.mode }}
+{{- end }}
+{{- end }}
+{{- if $monitor }}
+Watch for hits, then switch to enforce:
   kubectl -n kube-system exec ds/tetragon -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
 {{- end }}
 {{- end }}
