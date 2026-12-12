@@ -65,7 +65,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" . "policy" $p.protectSecrets "override" true) | nindent 2 }}
   kprobes:
     - call: security_file_open
       syscall: false
@@ -86,7 +86,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" . "policy" $p.protectProcMem "override" true) | nindent 2 }}
   kprobes:
     - call: security_file_open
       syscall: false
@@ -109,7 +109,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" (dict "root" . "override" true) | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" . "policy" $p.agentNoDB "override" true) | nindent 2 }}
   kprobes:
     - call: security_socket_connect
       syscall: false
@@ -122,6 +122,31 @@ spec:
       {{- $match := dict "matchArgs" (list (dict "index" 1 "operator" "Family" "values" (list "AF_INET" "AF_INET6")) (dict "index" 1 "operator" "SPort" "values" (list (toString .Values.database.port)))) }}
       {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" (list (dict "action" "Override" "argError" -1))) | nindent 6 }}
 {{- end }}
+{{- if $p.agentNoPanelAPI.enabled }}
+---
+# Cilium does not see loopback inside the pod, and the target gate pins localhost:<port> when a
+# human or Turbo approves it. Matching the port on any address also covers the pod and Service IPs.
+# EPERM, like agent-no-db, so a refused connect fails as a normal socket error.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-agent-no-panel-api
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  {{- include "artex.tetragonOptions" (dict "root" . "policy" $p.agentNoPanelAPI "override" true) | nindent 2 }}
+  kprobes:
+    - call: security_socket_connect
+      syscall: false
+      args:
+        - index: 0
+          type: socket
+        - index: 1
+          type: sockaddr
+      {{- include "artex.tetragon.uidData" . | nindent 6 }}
+      {{- $match := dict "matchArgs" (list (dict "index" 1 "operator" "Family" "values" (list "AF_INET" "AF_INET6")) (dict "index" 1 "operator" "SPort" "values" (list (toString .Values.port)))) }}
+      {{- include "artex.tetragon.selectors" (dict "root" . "match" $match "actions" (list (dict "action" "Override" "argError" -1))) | nindent 6 }}
+{{- end }}
 {{- if $p.noEscalation.enabled }}
 ---
 apiVersion: cilium.io/v1alpha1
@@ -131,7 +156,7 @@ metadata:
   labels:
     {{- include "artex.labels" . | nindent 4 }}
 spec:
-  {{- include "artex.tetragonOptions" (dict "root" .) | nindent 2 }}
+  {{- include "artex.tetragonOptions" (dict "root" . "policy" $p.noEscalation) | nindent 2 }}
   kprobes:
     {{- range $call := list "sys_ptrace" "sys_process_vm_readv" "sys_process_vm_writev" "sys_setns" "sys_unshare" "sys_mount" "sys_init_module" "sys_finit_module" "sys_bpf" }}
     - call: {{ $call }}

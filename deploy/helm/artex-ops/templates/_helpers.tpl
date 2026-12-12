@@ -61,12 +61,13 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end -}}
 
-{{/* Takes (dict "root" $ "override" bool). override: the policy uses Override on a security_*
-     kprobe, which Tetragon refuses under kprobe_multi (generickprobe.go validateOverride). */}}
+{{/* Takes (dict "root" $ "policy" <tetragon.policies entry> "override" bool). override: the policy
+     uses Override on a security_* kprobe, which Tetragon refuses under kprobe_multi
+     (generickprobe.go validateOverride). */}}
 {{- define "artex.tetragonOptions" -}}
 options:
   - name: policy-mode
-    value: {{ .root.Values.tetragon.mode | quote }}
+    value: {{ .policy.mode | default .root.Values.tetragon.mode | quote }}
   {{- if .override }}
   - name: disable-kprobe-multi
     value: "true"
@@ -94,9 +95,6 @@ podSelector:
 {{- if and .Values.llm.gateway.existingSecret (eq $prov "ollama") -}}
 {{- fail "llm.gateway.existingSecret is ignored by provider ollama (ARTEX never sends a key to it)" -}}
 {{- end -}}
-{{- if ne .Values.sandbox.mode "off" -}}
-{{- fail "sandbox.mode=kube needs the artex-runner KubeBackend, which does not exist yet; use sandbox.mode=off" -}}
-{{- end -}}
 {{- if not .Values.database.existingSecret -}}
 {{- fail "database.existingSecret is required (a Secret with a libpq URI, e.g. the CNPG <cluster>-app Secret)" -}}
 {{- end -}}
@@ -105,6 +103,11 @@ podSelector:
 {{- end -}}
 {{- if not (has .Values.tetragon.mode (list "monitor" "enforce")) -}}
 {{- fail "tetragon.mode must be monitor or enforce" -}}
+{{- end -}}
+{{- range $name, $p := .Values.tetragon.policies -}}
+{{- if not (has ($p.mode | default "") (list "" "monitor" "enforce")) -}}
+{{- fail (printf "tetragon.policies.%s.mode must be empty, monitor or enforce" $name) -}}
+{{- end -}}
 {{- end -}}
 {{- if and .Values.cilium.networkPolicy.enabled (not .Values.llm.gateway.endpointSelector) (not .Values.llm.gateway.fqdns) -}}
 {{- fail "cilium.networkPolicy needs llm.gateway.endpointSelector or llm.gateway.fqdns, otherwise the panel cannot reach the gateway" -}}

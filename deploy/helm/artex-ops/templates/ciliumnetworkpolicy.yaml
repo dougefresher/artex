@@ -16,7 +16,7 @@ spec:
         {{- toYaml .ingressFrom | nindent 8 }}
       toPorts:
         - ports:
-            - port: "8787"
+            - port: {{ $.Values.port | quote }}
               protocol: TCP
   egress:
     # The DNS L7 rule feeds the Cilium FQDN cache; toFQDNs rules below depend on it.

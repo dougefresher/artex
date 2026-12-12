@@ -31,7 +31,9 @@ the chart assumes those components exist and fails to render without them.
 | ARTEX privilege drop | process | Agent commands run as uid 10001 with a stripped environment; a startup self-test refuses to boot when the agent can read keys, config or the server process. |
 | Cilium | pod | Who may reach the panel, and where the pod may connect. |
 | Tetragon | process, in-kernel | What any process other than the server (`/app/artex` running as uid 0) may open, connect to or call. Covers the agent at any uid, `kubectl exec` shells and uid 10001 exec'ing `/app/artex`. |
-| Sandbox (`sandbox.mode`) | per task | Not available yet: `kube` needs an artex-runner Kubernetes backend. Only `off` renders. |
+
+The ARTEX sandbox (artex-runner, per-task worker containers) is not used: the
+chart hardcodes `ARTEX_SANDBOX=off`, and the layers above are the isolation.
 
 Cilium sees one identity per pod, so it cannot tell the server talking to
 PostgreSQL from an agent shell doing the same. Tetragon can, by binary and uid.
@@ -56,8 +58,8 @@ GHCR creates the package private; make it public in the package settings, or `he
 login ghcr.io` with a token that has `read:packages` before pulling.
 
 ```sh
-helm upgrade --install artex oci://ghcr.io/dougefresher/charts/artex --version 0.2.1 -n artex -f my-values.yaml
-gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.2.1 --repo dougefresher/artex
+helm upgrade --install artex oci://ghcr.io/dougefresher/charts/artex --version 0.3.0 -n artex -f my-values.yaml
+gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.3.0 --repo dougefresher/artex
 ```
 
 From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`
@@ -168,7 +170,8 @@ The Deployment uses `Recreate` with one replica. Do not scale it.
 
 `cilium.networkPolicy` renders one CiliumNetworkPolicy for the panel pod.
 
-Ingress: only `ingressFrom` (Traefik by default) on 8787. `kubectl port-forward`
+Ingress: only `ingressFrom` (Traefik by default) on `port` (8787, also the
+Service port). `kubectl port-forward`
 is not covered by this and may be refused.
 
 Egress:
@@ -185,7 +188,16 @@ Egress:
 ## Tetragon
 
 All policies are `TracingPolicyNamespaced`, scoped to the panel pod, and follow
-`tetragon.mode` (`monitor` or `enforce`).
+`tetragon.mode` (`monitor` or `enforce`). A policy's own `mode` overrides it, so a
+new policy can roll out in `monitor` while the rest enforce:
+
+```yaml
+tetragon:
+  mode: enforce
+  policies:
+    agentNoPanelAPI:
+      mode: monitor
+```
 
 The server is the pair (binary `/app/artex`, uid 0). Every rule applies to
 everything else, as two ORed selectors per hook:
@@ -208,6 +220,7 @@ Neither binary nor uid alone is enough. Binary alone trusts uid 10001 running
 | `protect-secrets` | `security_file_open` | Opening `/app/keys/`, `/app/config.json`, the MITM CA key | `EACCES` |
 | `protect-procmem` | `security_file_open` | Opening `*/environ` or `*/mem` | `EACCES` |
 | `agent-no-db` | `security_socket_connect` | Connecting to the database port | `EPERM` |
+| `agent-no-panel-api` | `security_socket_connect` | Connecting to the panel port (`port`), any address | `EPERM` |
 | `no-escalation` | syscalls | ptrace, process_vm_*, setns, unshare, mount, module loading, bpf | Sigkill |
 | `audit-connect` | `tcp_connect` | Every connection | Event only |
 
@@ -216,8 +229,8 @@ Notes:
 - The file rules return `EACCES` through `Override` on a `security_file_open`
   kprobe. Tetragon refuses `Override` on `security_*` functions attached through
   kprobe_multi, so those two policies set the per-policy option
-  `disable-kprobe-multi: "true"` (so does `agent-no-db`); everything else keeps
-  kprobe_multi.
+  `disable-kprobe-multi: "true"` (so do `agent-no-db` and `agent-no-panel-api`);
+  everything else keeps kprobe_multi.
   Requires `fmodret: true` in `tetra probe`.
 - A denied open fails like a normal permission error, so a debug shell survives a
   mistaken `cat`, and ARTEX's self-test gets the refusal it expects.
@@ -226,6 +239,11 @@ Notes:
   probe died and the panel refused to start. It hooks `security_socket_connect`
   because `tcp_connect` cannot be overridden. After switching to `enforce`,
   restart the pod and confirm the log shows `self-test passed`.
+- `agent-no-panel-api` keeps agents off the panel API. Cilium does not see
+  loopback inside the pod, and ARTEX's target gate pins `localhost:8787` once a
+  human, or a task in Turbo mode, approves it. The port matches on any address,
+  so the pod IP and Service IP are covered too. The recording proxy (`:8788`)
+  stays reachable.
 - `kubectl exec` shells are covered too: reading keys or environ fails with
   `EACCES`, and `strace`/`gdb` get killed. Debug with `tetragon.mode=monitor`.
 - The CA *certificate* stays readable: agents need it to trust the recording proxy.
@@ -243,6 +261,11 @@ kubectl -n kube-system exec ds/tetragon -c tetragon -- \
   tetra getevents -o compact --namespaces artex
 helm upgrade artex deploy/helm/artex-ops -n artex -f deploy/helm/artex-ops/values-test.yaml --set tetragon.mode=enforce
 ```
+
+`tetragon.mode` does not reach a policy with its own `mode`: a policy left at
+`mode: monitor` keeps only logging after the global switch. Remove the override
+(or set it to `enforce`) once its events are clean. NOTES lists every policy
+still in monitor after each upgrade.
 
 `no-escalation` may be too strict for tools that `unshare` (Chromium, some
 scanners). Check monitoring output before enforcing.
@@ -313,6 +336,4 @@ has not been verified read-only.
 
 ## Not done yet
 
-- `sandbox.mode=kube`: an artex-runner backend that creates per-task worker pods
-  and per-task CiliumNetworkPolicies, replacing the Docker socket.
 - PostgreSQL TLS verification (`sslmode=verify-full` with the CNPG CA).

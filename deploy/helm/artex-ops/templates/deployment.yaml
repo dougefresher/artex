@@ -62,15 +62,24 @@ spec:
         - name: artex
           image: {{ include "artex.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The proxy stays on loopback: only processes in the pod record through it.
           args:
-            {{- toYaml .Values.args | nindent 12 }}
+            - -addr
+            - :{{ .Values.port }}
+            - -proxy
+            - 127.0.0.1:8788
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           ports:
             - name: http
-              containerPort: 8787
+              containerPort: {{ .Values.port }}
               protocol: TCP
           env:
+            # ARTEX defaults to required, which needs an artex-runner this chart does not deploy.
+            # Agents run in this pod as uid 10001; Tetragon and Cilium are the isolation instead.
             - name: ARTEX_SANDBOX
-              value: {{ .Values.sandbox.mode | quote }}
+              value: "off"
             - name: ARTEX_JWT_KEY_DIR
               value: /app/keys
             - name: ARTEX_PG_DSN

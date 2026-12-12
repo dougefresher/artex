@@ -1,4 +1,4 @@
-ARTEX {{ .Chart.AppVersion }} deployed as {{ include "artex.fullname" . }} (sandbox.mode={{ .Values.sandbox.mode }}).
+ARTEX {{ .Chart.AppVersion }} deployed as {{ include "artex.fullname" . }}.
 
 First login: the server prints a one-time setup token while no admin password exists:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "artex.fullname" . }} | grep -i setup
@@ -8,8 +8,23 @@ Agent isolation status (must be "isolated"):
 {{- if .Values.tetragon.enabled }}
 
 Tetragon policies are in {{ .Values.tetragon.mode }} mode.
-{{- if eq .Values.tetragon.mode "monitor" }} Watch for hits, then set tetragon.mode=enforce:
+{{- $global := list }}
+{{- $override := list }}
+{{- range $name, $p := .Values.tetragon.policies }}
+{{- if and $p.enabled (ne $name "auditExec") (eq ($p.mode | default $.Values.tetragon.mode) "monitor") }}
+{{- if $p.mode }}{{ $override = append $override $name }}{{ else }}{{ $global = append $global $name }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if or $global $override }}
+Monitor only (logged, not refused): {{ concat $global $override | join ", " }}
+Watch for hits:
   kubectl -n kube-system exec ds/tetragon -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
+{{- if $global }}
+Then set tetragon.mode=enforce.
+{{- end }}
+{{- range $override }}
+Then remove tetragon.policies.{{ . }}.mode (or set it to enforce); tetragon.mode does not override it.
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if not .Values.secretKey.existingSecret }}
