@@ -37,8 +37,3 @@ extraTpl:
       name: {{ include "artex.fullname" . }}-extra
     data:
       release: {{ .Release.Name | quote }}
-tetragon:
-  mode: enforce
-  policies:
-    agentNoPanelAPI:
-      mode: monitor

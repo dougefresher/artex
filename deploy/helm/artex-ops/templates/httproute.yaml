@@ -20,5 +20,5 @@ spec:
   rules:
     - backendRefs:
         - name: {{ include "artex.fullname" . }}
-          port: {{ .Values.service.port }}
+          port: {{ .Values.port }}
 {{- end }}

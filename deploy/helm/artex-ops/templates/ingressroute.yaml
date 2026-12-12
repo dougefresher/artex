@@ -22,7 +22,7 @@ spec:
       {{- end }}
       services:
         - name: {{ include "artex.fullname" . }}
-          port: {{ .Values.service.port }}
+          port: {{ .Values.port }}
   {{- with .Values.ingressRoute.tls }}
   tls:
     {{- toYaml . | nindent 4 }}

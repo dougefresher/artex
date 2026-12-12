@@ -19,6 +19,18 @@ for provider in openai openai-responses anthropic bedrock-gateway ollama; do
     | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[].env[].name' >>"$names"
 done
 
+# A policy's own mode wins over tetragon.mode, and only for that policy.
+modes=$(helm template ci "$chart" -n ci -f "$values" \
+  --set tetragon.mode=enforce --set tetragon.policies.agentNoPanelAPI.mode=monitor \
+  | yq -N 'select(.kind == "TracingPolicyNamespaced" and .spec.options) | .metadata.name + "=" + (.spec.options[] | select(.name == "policy-mode") | .value)' \
+  | sort | tr '\n' ' ')
+want="ci-artex-agent-no-db=enforce ci-artex-agent-no-panel-api=monitor ci-artex-no-escalation=enforce ci-artex-protect-procmem=enforce ci-artex-protect-secrets=enforce "
+if [[ $modes != "$want" ]]; then
+  echo "policy modes: got '$modes', want '$want'" >&2
+  exit 1
+fi
+echo "ok       per-policy tetragon mode"
+
 missing=0
 while read -r name; do
   if git -C "$root" grep -qF "\"$name\"" -- '*.go' ':!*_test.go'; then

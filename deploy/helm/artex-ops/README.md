@@ -170,7 +170,8 @@ The Deployment uses `Recreate` with one replica. Do not scale it.
 
 `cilium.networkPolicy` renders one CiliumNetworkPolicy for the panel pod.
 
-Ingress: only `ingressFrom` (Traefik by default) on `port` (8787). `kubectl port-forward`
+Ingress: only `ingressFrom` (Traefik by default) on `port` (8787, also the
+Service port). `kubectl port-forward`
 is not covered by this and may be refused.
 
 Egress:
@@ -260,6 +261,11 @@ kubectl -n kube-system exec ds/tetragon -c tetragon -- \
   tetra getevents -o compact --namespaces artex
 helm upgrade artex deploy/helm/artex-ops -n artex -f deploy/helm/artex-ops/values-test.yaml --set tetragon.mode=enforce
 ```
+
+`tetragon.mode` does not reach a policy with its own `mode`: a policy left at
+`mode: monitor` keeps only logging after the global switch. Remove the override
+(or set it to `enforce`) once its events are clean. NOTES lists every policy
+still in monitor after each upgrade.
 
 `no-escalation` may be too strict for tools that `unshare` (Chromium, some
 scanners). Check monitoring output before enforcing.

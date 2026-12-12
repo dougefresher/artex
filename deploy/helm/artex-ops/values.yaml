@@ -45,7 +45,8 @@ env: {}                 # extra plain env, e.g. {ARTEX_NOISE_PROFILE: quiet}
 extraEnv: []            # raw EnvVar list
 extraEnvFrom: []
 
-# Panel HTTP port: container port, Cilium ingress and the Tetragon agent-no-panel-api rule.
+# Panel HTTP port: container, Service, routes, Cilium ingress and the Tetragon
+# agent-no-panel-api rule. One value on purpose: the policy matches the port an agent dials.
 port: 8787
 extraArgs: []           # appended to -addr :<port> -proxy 127.0.0.1:8788
 
@@ -132,7 +133,6 @@ extraVolumeMounts: []
 
 service:
   type: ClusterIP
-  port: 8787
   annotations: {}
 
 ingressRoute:
@@ -190,7 +190,8 @@ tetragon:
   mode: monitor          # monitor | enforce (spec.options policy-mode values)
   serverBinary: /app/artex
   # Every policy also takes `mode`, overriding tetragon.mode for that policy alone, e.g. to
-  # roll a new one out in monitor while the rest enforce.
+  # roll a new one out in monitor while the rest enforce. tetragon.mode never overrides it back.
+  # auditExec is event-only and ignores it.
   policies:
     protectSecrets:
       enabled: true

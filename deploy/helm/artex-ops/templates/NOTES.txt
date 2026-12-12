@@ -8,16 +8,23 @@ Agent isolation status (must be "isolated"):
 {{- if .Values.tetragon.enabled }}
 
 Tetragon policies are in {{ .Values.tetragon.mode }} mode.
-{{- $monitor := eq .Values.tetragon.mode "monitor" }}
+{{- $global := list }}
+{{- $override := list }}
 {{- range $name, $p := .Values.tetragon.policies }}
-{{- if and $p.enabled $p.mode (ne $p.mode $.Values.tetragon.mode) }}
-{{- if eq $p.mode "monitor" }}{{ $monitor = true }}{{ end }}
-  except {{ $name }}: {{ $p.mode }}
+{{- if and $p.enabled (ne $name "auditExec") (eq ($p.mode | default $.Values.tetragon.mode) "monitor") }}
+{{- if $p.mode }}{{ $override = append $override $name }}{{ else }}{{ $global = append $global $name }}{{ end }}
 {{- end }}
 {{- end }}
-{{- if $monitor }}
-Watch for hits, then switch to enforce:
+{{- if or $global $override }}
+Monitor only (logged, not refused): {{ concat $global $override | join ", " }}
+Watch for hits:
   kubectl -n kube-system exec ds/tetragon -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
+{{- if $global }}
+Then set tetragon.mode=enforce.
+{{- end }}
+{{- range $override }}
+Then remove tetragon.policies.{{ . }}.mode (or set it to enforce); tetragon.mode does not override it.
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if not .Values.secretKey.existingSecret }}
