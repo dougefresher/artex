@@ -17,8 +17,10 @@ Tetragon policies are in {{ .Values.tetragon.mode }} mode.
 {{- end }}
 {{- if or $global $override }}
 Monitor only (logged, not refused): {{ concat $global $override | join ", " }}
-Watch for hits:
-  kubectl -n kube-system exec ds/tetragon -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
+Watch for hits on the panel's node (Tetragon events are per node):
+  node=$(kubectl -n {{ .Release.Namespace }} get pod -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=panel -o jsonpath='{.items[0].spec.nodeName}')
+  T=$(kubectl -n kube-system get pod -l app.kubernetes.io/name=tetragon --field-selector spec.nodeName="$node" -o name)
+  kubectl -n kube-system exec "$T" -c tetragon -- tetra getevents -o compact --namespaces {{ .Release.Namespace }}
 {{- if $global }}
 Then set tetragon.mode=enforce.
 {{- end }}

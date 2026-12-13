@@ -58,8 +58,8 @@ GHCR creates the package private; make it public in the package settings, or `he
 login ghcr.io` with a token that has `read:packages` before pulling.
 
 ```sh
-helm upgrade --install artex oci://ghcr.io/dougefresher/charts/artex --version 0.3.0 -n artex -f my-values.yaml
-gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.3.0 --repo dougefresher/artex
+helm upgrade --install artex oci://ghcr.io/dougefresher/charts/artex --version 0.3.1 -n artex -f my-values.yaml
+gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.3.1 --repo dougefresher/artex
 ```
 
 From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`
@@ -250,6 +250,9 @@ Notes:
 - Check that every policy loaded: `tetra tracingpolicy list` must show `enabled`,
   not `load_error`. A policy that fails to load protects nothing and the Kubernetes
   object still looks fine.
+- Run `tetra` in the Tetragon agent on the panel's node (`$T` below). Events and the
+  `NPOST`/`NENFORCE`/`NMONITOR` counters are per node: `exec ds/tetragon` picks an
+  arbitrary agent and shows nothing.
 - Tetragon fails open while its DaemonSet restarts on a node. The other layers
   still hold.
 - `extraPolicies` takes more policies, rendered through `tpl` like `extraTpl`.
@@ -257,8 +260,10 @@ Notes:
 Roll out in `monitor`, watch, then `enforce`:
 
 ```sh
-kubectl -n kube-system exec ds/tetragon -c tetragon -- \
-  tetra getevents -o compact --namespaces artex
+node=$(kubectl -n artex get pod -l app.kubernetes.io/component=panel -o jsonpath='{.items[0].spec.nodeName}')
+T=$(kubectl -n kube-system get pod -l app.kubernetes.io/name=tetragon --field-selector spec.nodeName="$node" -o name)
+kubectl -n kube-system exec "$T" -c tetragon -- tetra getevents -o compact --namespaces artex
+kubectl -n kube-system exec "$T" -c tetragon -- tetra tracingpolicy list
 helm upgrade artex deploy/helm/artex-ops -n artex -f deploy/helm/artex-ops/values-test.yaml --set tetragon.mode=enforce
 ```
 
