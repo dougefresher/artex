@@ -202,7 +202,10 @@ type TrafficExchangeDTO struct {
 	Status      int    `json:"status"`
 	ContentType string `json:"content_type"`
 	RespLen     int    `json:"resp_len"`
-	Rewritten   bool   `json:"rewritten"`
+	// TaskID is the sandbox task the capture chain recorded the exchange for;
+	// empty for panel traffic.
+	TaskID    string `json:"task_id,omitempty"`
+	Rewritten bool   `json:"rewritten"`
 }
 
 func trafficDTOs(ex []traffic.ExchangeMeta) []TrafficExchangeDTO {
@@ -217,6 +220,7 @@ func trafficDTOs(ex []traffic.ExchangeMeta) []TrafficExchangeDTO {
 			Status:      e.Status,
 			ContentType: e.ContentType,
 			RespLen:     e.RespLen,
+			TaskID:      e.TaskID,
 			Rewritten:   e.Rewritten,
 		})
 	}
@@ -265,21 +269,35 @@ type GoalDTO struct {
 	State     string `json:"state"`
 	Origin    string `json:"origin,omitempty"`
 	TS        string `json:"ts"`
+	// Operator waiver sign-off, present only on a waived goal: who settled it,
+	// when, and why. Without these the audit trail was invisible through the API.
+	WaivedByOperator bool   `json:"waived_by_operator,omitempty"`
+	WaiverReason     string `json:"waiver_reason,omitempty"`
+	WaivedBy         string `json:"waived_by,omitempty"`
+	WaivedAt         string `json:"waived_at,omitempty"`
 }
 
 func goalDTO(n *db.Node) GoalDTO {
 	var p struct {
-		Text      string `json:"text"`
-		VulnClass string `json:"vulnclass"`
+		Text             string `json:"text"`
+		VulnClass        string `json:"vulnclass"`
+		WaivedByOperator bool   `json:"waived_by_operator"`
+		WaiverReason     string `json:"waiver_reason"`
+		WaivedBy         string `json:"waived_by"`
+		WaivedAt         string `json:"waived_at"`
 	}
 	_ = json.Unmarshal(n.Payload, &p)
 	return GoalDTO{
-		ID:        i64s(n.ID),
-		Text:      p.Text,
-		VulnClass: p.VulnClass,
-		State:     n.State,
-		Origin:    n.Origin,
-		TS:        rfc3339(n.CreatedAt),
+		ID:               i64s(n.ID),
+		Text:             p.Text,
+		VulnClass:        p.VulnClass,
+		State:            n.State,
+		Origin:           n.Origin,
+		TS:               rfc3339(n.CreatedAt),
+		WaivedByOperator: p.WaivedByOperator,
+		WaiverReason:     p.WaiverReason,
+		WaivedBy:         p.WaivedBy,
+		WaivedAt:         p.WaivedAt,
 	}
 }
 
