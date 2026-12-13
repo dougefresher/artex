@@ -260,7 +260,7 @@ Notes:
 Roll out in `monitor`, watch, then `enforce`:
 
 ```sh
-node=$(kubectl -n artex get pod -l app.kubernetes.io/component=panel -o jsonpath='{.items[0].spec.nodeName}')
+node=$(kubectl -n artex get pod -l app.kubernetes.io/instance=artex,app.kubernetes.io/component=panel -o jsonpath='{.items[0].spec.nodeName}')
 T=$(kubectl -n kube-system get pod -l app.kubernetes.io/name=tetragon --field-selector spec.nodeName="$node" -o name)
 kubectl -n kube-system exec "$T" -c tetragon -- tetra getevents -o compact --namespaces artex
 kubectl -n kube-system exec "$T" -c tetragon -- tetra tracingpolicy list
