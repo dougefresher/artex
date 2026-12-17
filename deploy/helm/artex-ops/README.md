@@ -51,15 +51,14 @@ That is why both exist.
 
 ## Install
 
-Pushes to `main` publish the chart to `oci://ghcr.io/dougefresher/charts/artex`, tagged
-with the `Chart.yaml` version, with a signed build provenance attestation. Published versions
-are never overwritten: a PR that changes the chart must bump `version` (CI checks it).
-GHCR creates the package private; make it public in the package settings, or `helm registry
-login ghcr.io` with a token that has `read:packages` before pulling.
+Pushes to `main` publish the chart to `oci://packages.buildkite.com/dougefresher/charts/artex`
+(Buildkite, `.buildkite/chart-publish.sh`), tagged with the `Chart.yaml` version. Published
+versions are never overwritten: a PR that changes the chart must bump `version` (CI checks it).
+The registry is private; `helm registry login packages.buildkite.com` with a registry token
+before pulling. Versions up to 0.3.1 were also published to `oci://ghcr.io/dougefresher/charts/artex`.
 
 ```sh
-helm upgrade --install artex oci://ghcr.io/dougefresher/charts/artex --version 0.3.1 -n artex -f my-values.yaml
-gh attestation verify oci://ghcr.io/dougefresher/charts/artex:0.3.1 --repo dougefresher/artex
+helm upgrade --install artex oci://packages.buildkite.com/dougefresher/charts/artex --version 0.3.1 -n artex -f my-values.yaml
 ```
 
 From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`
