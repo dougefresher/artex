@@ -242,12 +242,16 @@ const TrafficGetDescription = "Fetch the raw request/response of one captured tr
 
 // Traffic runs the recording proxy and owns the file tree + index.
 type Traffic struct {
-	dir   string
-	addr  string
-	db    *sql.DB
-	wmu   sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
-	seq   atomic.Int64
-	proxy *mproxy.Proxy
+	dir                string
+	addr               string
+	db                 *sql.DB
+	wmu                sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
+	sigCacheMu         sync.Mutex
+	sigCacheGen        uint64
+	sigCache           map[string]signalCacheEntry
+	sigScanBeforeCache func() // test-only hook invoked after SQLite scan, before caching
+	seq                atomic.Int64
+	proxy              *mproxy.Proxy
 	// fts reports whether the full-text index is available. False on a driver
 	// build without FTS5: recording and metadata search still work, body search
 	// degrades to unsupported rather than erroring.
@@ -309,6 +313,9 @@ type Traffic struct {
 	// replaced by SetTamperHooks. Nil when ARTEX_TAMPER_HOOKS_ENABLED is off or
 	// no hooks are enabled.
 	tamperHooks atomic.Pointer[HookSet]
+	// observer receives each exchange recorded for a task (observer.go). Nil
+	// when nobody observes.
+	observer atomic.Pointer[func(Observed)]
 	// snaps keeps the original of each request a rule rewrote until its
 	// exchange is recorded (rewrite_flow.go). Nil on the zero value.
 	snaps *snapTable
@@ -887,12 +894,16 @@ const unavailableMarker = "[original request unavailable]\n"
 // the background indexer (fts_queue.go). A failure rolls everything back, so
 // there is never a rewritten exchange without its trace.
 func (t *Traffic) recordViews(rq requestView, rs responseView, lines []rewrite.TraceLine, taskID string, durationMs int64) {
-	if job := t.writeViews(rq, rs, lines, taskID, durationMs); job != nil {
+	job, id := t.writeViews(rq, rs, lines, taskID, durationMs)
+	if job != nil {
 		t.ftsq.add(*job)
 	}
+	t.observe(id, taskID, rq, rs, lines)
 }
 
-func (t *Traffic) writeViews(rq requestView, rs responseView, lines []rewrite.TraceLine, taskID string, durationMs int64) *ftsJob {
+// writeViews returns the full-text job of the exchange, nil when there is
+// none, and the id it was recorded under, "" when it was not recorded.
+func (t *Traffic) writeViews(rq requestView, rs responseView, lines []rewrite.TraceLine, taskID string, durationMs int64) (*ftsJob, string) {
 	// Decoding a compressed body is CPU work on up to maxIndexBody bytes each;
 	// it runs before the write lock so concurrent records do not wait on it.
 	reqIdx, reqDecoded := indexBody(rq.header, rq.body)
@@ -941,7 +952,7 @@ func (t *Traffic) writeViews(rq requestView, rs responseView, lines []rewrite.Tr
 	tx, err := t.db.Begin()
 	if err != nil {
 		fail("beginning transaction", err)
-		return nil
+		return nil, ""
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 
@@ -949,7 +960,7 @@ func (t *Traffic) writeViews(rq requestView, rs responseView, lines []rewrite.Tr
 	// exchange it replaces must not stay attached to this one.
 	if _, err := tx.Exec(`DELETE FROM exchange_rewrites WHERE exchange_id=?`, id); err != nil {
 		fail("clearing rewrite trace", err)
-		return nil
+		return nil, ""
 	}
 	// path stays empty for db-resident exchanges; a non-empty path marks a legacy
 	// row whose bodies still live in the old on-disk tree (see Get).
@@ -962,19 +973,19 @@ VALUES(?,?,?,?,?,?,?,?,?,?,'',?,?)`,
 		len(rq.body), len(rs.body), taskID, durationMs)
 	if err != nil {
 		fail("writing index", err)
-		return nil
+		return nil, ""
 	}
 	rowid, err := res.LastInsertId()
 	if err != nil {
 		fail("fetching rowid", err)
-		return nil
+		return nil, ""
 	}
 
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
 VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
 		fail("writing body", err)
-		return nil
+		return nil, ""
 	}
 
 	for _, h := range []string{reqB.hash, respB.hash} {
@@ -983,7 +994,7 @@ VALUES(?,?,?,?,?,?,?)`,
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, h, id); err != nil {
 			fail("registering blob reference", err)
-			return nil
+			return nil, ""
 		}
 	}
 
@@ -991,7 +1002,7 @@ VALUES(?,?,?,?,?,?,?)`,
 		var re *recordError
 		errors.As(err, &re)
 		fail(re.step, re.err)
-		return nil
+		return nil, ""
 	}
 
 	var job *ftsJob
@@ -1003,20 +1014,20 @@ VALUES(?,?,?,?,?,?,?)`,
 		if t.ftsq != nil {
 			if _, err := tx.Exec(`INSERT OR REPLACE INTO ex_fts_pending(rowid,id,content) VALUES(?,?,?)`, rowid, id, idx); err != nil {
 				fail("queueing full-text index", err)
-				return nil
+				return nil, ""
 			}
 			job = &ftsJob{rowid: rowid, id: id}
 		} else if _, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, idx); err != nil {
 			fail("writing full-text index", err)
-			return nil
+			return nil, ""
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		fail("committing", err)
-		return nil
+		return nil, ""
 	}
-	return job
+	return job, id
 }
 
 // appliedRules reports whether a trace rewrote its exchange, with the ids of
@@ -1881,6 +1892,7 @@ func (t *Traffic) DeleteHost(host string) (int64, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, errors.Join(fmt.Errorf("commit traffic index deletion: %w", err), t.restoreTrees(stageDir, moves))
 	}
+	t.clearSignalCache()
 	t.reapStage(stageDir)
 	if n > 0 {
 		t.reclaim()
@@ -1923,6 +1935,7 @@ func (t *Traffic) DeleteOlderThan(cutoffUnix int64) (int64, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, errors.Join(fmt.Errorf("commit traffic retention deletion: %w", err), t.restoreTrees(stageDir, moves))
 	}
+	t.clearSignalCache()
 	t.reapStage(stageDir)
 	if n > 0 {
 		t.reclaim()
@@ -1972,6 +1985,7 @@ func (t *Traffic) DeleteAll() (deleted int64, reclaimed int64, err error) {
 	if err := tx.Commit(); err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("commit traffic index deletion: %w", err), t.restoreTrees(stageDir, moves))
 	}
+	t.clearSignalCache()
 	t.reapStage(stageDir)
 	if err := t.gcBlobs(); err != nil {
 		return deleted, 0, err
@@ -2495,7 +2509,11 @@ func (t *Traffic) deleteArchivedHosts(hosts []string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	t.clearSignalCache()
+	return nil
 }
 
 // Rollback discards the staged deletion, leaving the traffic store untouched.
@@ -2541,6 +2559,7 @@ func (s *HostDeleteStage) Commit() error {
 	// Unlinking the staged trees is what used to hold the write lock for hours;
 	// it now runs in the background, while collection below only needs them to be
 	// out of the live tree — which the staging rename already guaranteed.
+	s.traffic.clearSignalCache()
 	s.traffic.reapStage(s.stageDir)
 	s.traffic.reclaim()
 	var errs []error
@@ -3095,7 +3114,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 		},
 	})
 
-	return []actool.CoreTool{search, get, blob, messages, t.identityDiffTool(), t.surfaceTool(), t.objectFlowTool(), t.blindDiffTool(), t.aiSurfaceTool()}
+	return []actool.CoreTool{search, get, blob, messages, t.identityDiffTool(), t.surfaceTool(), t.objectFlowTool(), t.blindDiffTool(), t.aiSurfaceTool(), t.signalsTool()}
 }
 
 // SeedToolMetas returns the traffic tools built on a ZERO receiver, for seeding the
