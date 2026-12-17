@@ -8,8 +8,7 @@ steps:
 
   - label: ":helm: chart publish"
     depends_on: chart-check
-    branches: main
-    if: build.pull_request.id == null
+    if: build.branch == "main" && build.pull_request.id == null
     agents:
       queue: "docker"
     image: "packages.buildkite.com/dougefresher/docker/runner:latest"
