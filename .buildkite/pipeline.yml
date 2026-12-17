@@ -1,4 +1,23 @@
 steps:
+  - label: ":helm: chart check"
+    key: chart-check
+    agents:
+      queue: "docker"
+    image: "packages.buildkite.com/dougefresher/docker/runner:latest"
+    command: bash .buildkite/chart-check.sh
+
+  - label: ":helm: chart publish"
+    depends_on: chart-check
+    branches: main
+    if: build.pull_request.id == null
+    agents:
+      queue: "docker"
+    image: "packages.buildkite.com/dougefresher/docker/runner:latest"
+    # Serialized, never cancelled: two publishers racing could both see "not found" and push.
+    concurrency: 1
+    concurrency_group: "artex/chart-publish"
+    command: bash .buildkite/chart-publish.sh
+
   - label: ":docker: artex ({{matrix}})"
     agents:
       queue: "docker"
