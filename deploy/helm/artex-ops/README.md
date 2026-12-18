@@ -8,36 +8,39 @@ the chart assumes those components exist and fails to render without them.
             WireGuard / LAN
                   |
         +---------v----------+
-        | Traefik            |  IngressRoute or HTTPRoute, TLS from cert-manager
+        | Traefik            |  IngressRoute or HTTPRoute
         +---------+----------+
-                  | :8787 (only Traefik may connect: CiliumNetworkPolicy)
-        +---------v---------------------------------------------+
-        | artex panel pod (root, minimal caps)                  |
-        |                                                       |
-        |   /app/artex (root)  -- privilege drop -->  uid 10001 |
-        |   server, keys, DSN                         agent cmds|
-        |                                                       |
-        |   Tetragon: what anything but the server may do       |
-        +----+-----------------+---------------------+----------+
-             |                 |                     |
-        PostgreSQL       LLM gateway           internet targets
-        (CNPG -rw)       (agentgateway)        (RFC1918 excluded)
+                  | :8787 (Cilium: only Traefik)
+        +---------v-----------------+   :8789 token   +-----------------------------+
+        | panel (root, Tetragon)    |---------------->| runner (SA: pods, services, |
+        | UI, API, LLM loop, DB     |                 | netpol in ns; admission     |
+        +---------------------------+                 | policies gate every object) |
+                                                      +--------------+--------------+
+                                                                     | per task
+                      +-------------------+     :3128/1080    +------v------------+
+                      | artex-w-<hash>    |------------------>| artex-p-<hash>    |---> task scope
+                      | worker, uid 10001 |                   | egress proxy      |
+                      | no creds          |                   | egress.jsonl      |
+                      +-------------------+                   +-------------------+
 ```
 
 ## Defense layers
 
 | Layer | Scope | What it stops |
 |---|---|---|
-| ARTEX privilege drop | process | Agent commands run as uid 10001 with a stripped environment; a startup self-test refuses to boot when the agent can read keys, config or the server process. |
-| Cilium | pod | Who may reach the panel, and where the pod may connect. |
-| Tetragon | process, in-kernel | What any process other than the server (`/app/artex` running as uid 0) may open, connect to or call. Covers the agent at any uid, `kubectl exec` shells and uid 10001 exec'ing `/app/artex`. |
+| Pod split (`ARTEX_SANDBOX=required`) | pod | Agent commands run in a per-task worker pod with no credentials, never next to the server. |
+| Admission policies (vendored) | API | The runner creates only the exact worker/proxy/Service/NetworkPolicy shapes `sandbox/kube.go` builds. |
+| Cilium | pod | Who reaches the panel and the runner; `tasks-deny` refuses task pods the release, the database, the LLM gateway, the API server, nodes and private ranges, whatever NetworkPolicies the runner writes. |
+| Egress proxy | task | Task scope, and a per-task audit log (`egress-audit/<task>/egress.jsonl` on the sandbox volume). Not trusted as a wall. |
+| Tetragon | process, in-kernel | Panel: what anything but the server may open or connect to. Task pods: no escalation syscalls, every connect audited, no exemptions. |
 
-The ARTEX sandbox (artex-runner, per-task worker containers) is not used: the
-chart hardcodes `ARTEX_SANDBOX=off`, and the layers above are the isolation.
+`upstream-runner.yaml`, `upstream-admission.yaml` and `_upstream_helpers.tpl` are copied from
+`deploy/helm/artex` with helpers renamed `artex.*` to `upstream.*`. Copy them again after an
+upstream merge: the admission CEL must match `sandbox/kube.go`
+(`deploy/helm/test/check.sh` tests that pairing upstream).
 
-Cilium sees one identity per pod, so it cannot tell the server talking to
-PostgreSQL from an agent shell doing the same. Tetragon can, by binary and uid.
-That is why both exist.
+Cilium sees one identity per pod, so inside the panel pod it cannot tell the server from anything
+else. Tetragon can, by binary and uid. That is why both exist.
 
 ## Prerequisites
 
@@ -48,6 +51,20 @@ That is why both exist.
 - A PostgreSQL Secret holding a full libpq URI. The CNPG `<cluster>-app` Secret
   (`uri` key) works as-is.
 - An LLM gateway. Direct provider access is not supported.
+- Kubernetes 1.31+ (ValidatingAdmissionPolicy) and the right to create cluster-scoped
+  ValidatingAdmissionPolicies and bindings.
+- Runner, worker and egress-proxy images (`images.*`). Task pods get no imagePullSecrets (the
+  admission policies refuse them): the node must pull worker and egress-proxy without one.
+- A Secret with `ARTEX_RUNNER_TOKEN` (`runner.existingSecret`), read by the panel and the runner.
+- `sandbox.clusterCIDRs` (pod, service, node CIDRs) and `networkPolicy.apiServerCIDRs`
+  (kubernetes Service IP and API server endpoints):
+
+  ```sh
+  kubectl get nodes -o jsonpath='{.items[*].spec.podCIDRs}'
+  kubectl get servicecidrs
+  kubectl get svc kubernetes -n default -o jsonpath='{.spec.clusterIP}'
+  kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[*].endpoints[*].addresses[*]}'
+  ```
 
 ## Install
 
@@ -58,7 +75,7 @@ The registry is private; `helm registry login packages.buildkite.com` with a reg
 before pulling. Versions up to 0.3.1 were also published to `oci://ghcr.io/dougefresher/charts/artex`.
 
 ```sh
-helm upgrade --install artex oci://packages.buildkite.com/dougefresher/charts/artex --version 0.3.1 -n artex -f my-values.yaml
+helm upgrade --install artex oci://packages.buildkite.com/dougefresher/charts/artex --version 0.3.3 -n artex --rollback-on-failure -f my-values.yaml
 ```
 
 From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`
@@ -140,8 +157,9 @@ secretKey:
 
 ## Storage
 
-Two PVCs, `data` (task workspaces, traffic captures) and `keys`, both
-`ReadWriteOnce`. With a node-local class (OpenEBS hostpath or ZFS) the panel is
+Three PVCs: `data` (traffic captures, reports), `keys`, and `sandbox` (task workspaces under
+`tasks/`, per-task egress logs under `egress-audit/`). With `persistence.sandbox.accessMode:
+ReadWriteOnce` the panel, the runner and every task pod run on one node. With a node-local class (OpenEBS hostpath or ZFS) the panel is
 pinned to the node where the volumes were provisioned; choose it explicitly with
 `persistence.*.storageClass` and `nodeSelector`. PVCs created by the chart carry
 `helm.sh/resource-policy: keep` and survive `helm uninstall`; claims passed in via

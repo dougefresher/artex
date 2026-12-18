@@ -24,7 +24,7 @@ modes=$(helm template ci "$chart" -n ci -f "$values" \
   --set tetragon.mode=enforce --set tetragon.policies.agentNoPanelAPI.mode=monitor \
   | yq -N 'select(.kind == "TracingPolicyNamespaced" and .spec.options) | .metadata.name + "=" + (.spec.options[] | select(.name == "policy-mode") | .value)' \
   | sort | tr '\n' ' ')
-want="ci-artex-agent-no-db=enforce ci-artex-agent-no-panel-api=monitor ci-artex-no-escalation=enforce ci-artex-protect-procmem=enforce ci-artex-protect-secrets=enforce "
+want="ci-artex-agent-no-db=enforce ci-artex-agent-no-panel-api=monitor ci-artex-no-escalation=enforce ci-artex-protect-procmem=enforce ci-artex-protect-secrets=enforce ci-artex-task-no-escalation=enforce "
 if [[ $modes != "$want" ]]; then
   echo "policy modes: got '$modes', want '$want'" >&2
   exit 1

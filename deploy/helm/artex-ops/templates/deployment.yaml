@@ -76,10 +76,16 @@ spec:
               containerPort: {{ .Values.port }}
               protocol: TCP
           env:
-            # ARTEX defaults to required, which needs an artex-runner this chart does not deploy.
-            # Agents run in this pod as uid 10001; Tetragon and Cilium are the isolation instead.
+            # Agent commands run in per-task worker pods created by the runner, never in this pod.
             - name: ARTEX_SANDBOX
-              value: "off"
+              value: required
+            - name: ARTEX_RUNNER_URL
+              value: {{ printf "http://%s-runner:8789" (include "upstream.fullname" .) | quote }}
+            - name: ARTEX_RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "upstream.secretName" . }}
+                  key: ARTEX_RUNNER_TOKEN
             - name: ARTEX_JWT_KEY_DIR
               value: /app/keys
             - name: ARTEX_PG_DSN
@@ -153,6 +159,12 @@ spec:
               mountPath: /app/keys
             - name: tmp
               mountPath: /tmp
+            - name: sandbox
+              mountPath: /app/data/tasks
+              subPath: tasks
+            - name: sandbox
+              mountPath: /app/data/egress-audit
+              subPath: egress-audit
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -169,6 +181,9 @@ spec:
         {{- end }}
         - name: tmp
           emptyDir: {}
+        - name: sandbox
+          persistentVolumeClaim:
+            claimName: {{ include "upstream.sandboxClaim" . }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -180,9 +195,20 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if include "upstream.pinToNode" . }}
+      # ReadWriteOnce sandbox volume: run on the runner's node.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "upstream.selector" (list . "runner") | nindent 18 }}
+      {{- else }}
       {{- with .Values.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:
