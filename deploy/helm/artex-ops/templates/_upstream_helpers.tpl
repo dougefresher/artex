@@ -266,3 +266,15 @@ imagePullSecrets:
 {{- range $k, $v := . -}}{{- $l = append $l (printf "'%s': '%s'" $k $v) -}}{{- end -}}
 {{ "{" }}{{ join ", " $l }}{{ "}" }}
 {{- end -}}
+
+{{/* artex-ops: CEL for task pod pull secrets. Empty sandbox.taskImagePullSecret keeps upstream's "none". */}}
+{{- define "upstream.taskPullSecretCEL" -}}
+{{- with .Values.sandbox.taskImagePullSecret -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" .) -}}
+{{- fail "sandbox.taskImagePullSecret must be a Secret name (lowercase DNS subdomain)" -}}
+{{- end -}}
+(!has(object.spec.imagePullSecrets) || object.spec.imagePullSecrets == [{'name': '{{ . }}'}])
+{{- else -}}
+!has(object.spec.imagePullSecrets)
+{{- end -}}
+{{- end -}}

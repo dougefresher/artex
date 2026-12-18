@@ -139,8 +139,9 @@ spec:
       message: CPU and memory limits are set and within the worker (or proxy) limits; the worker's ephemeral storage is at most 1Gi; no other resources (devices) and no resource claims
     - expression: "has(object.spec.dnsPolicy) && (variables.isWorker ? (object.spec.dnsPolicy == 'None' && has(object.spec.dnsConfig) && has(object.spec.dnsConfig.nameservers) && object.spec.dnsConfig.nameservers == ['127.0.0.1'] && !has(object.spec.dnsConfig.searches) && !has(object.spec.dnsConfig.options)) : (object.spec.dnsPolicy == 'ClusterFirst' && has(object.spec.dnsConfig) && !has(object.spec.dnsConfig.nameservers) && !has(object.spec.dnsConfig.searches) && has(object.spec.dnsConfig.options) && size(object.spec.dnsConfig.options) == 1 && object.spec.dnsConfig.options[0].name == 'ndots' && has(object.spec.dnsConfig.options[0].value) && object.spec.dnsConfig.options[0].value == '1'))"
       message: the worker resolves nothing (nameserver 127.0.0.1); the proxy uses cluster DNS with only the option ndots:1
-    - expression: "!has(object.spec.imagePullSecrets) && !has(object.spec.hostname) && !has(object.spec.subdomain) && !has(object.spec.hostAliases) && !has(object.metadata.ownerReferences) && !has(object.metadata.finalizers)"
-      message: no pull secrets, hostname, subdomain, host aliases, owner references or finalizers
+    # artex-ops: allows exactly sandbox.taskImagePullSecret, injected from the task ServiceAccount.
+    - expression: {{ printf "%s && !has(object.spec.hostname) && !has(object.spec.subdomain) && !has(object.spec.hostAliases) && !has(object.metadata.ownerReferences) && !has(object.metadata.finalizers)" (include "upstream.taskPullSecretCEL" .) | quote }}
+      message: no pull secrets (but sandbox.taskImagePullSecret), hostname, subdomain, host aliases, owner references or finalizers
     # Admission plugins that run first add the not-ready and unreachable
     # tolerations (DefaultTolerationSeconds), a globalDefault PriorityClass
     # (Priority) and the RuntimeClass's scheduling (task-pods-runtimeclass).

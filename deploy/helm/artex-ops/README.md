@@ -35,7 +35,8 @@ the chart assumes those components exist and fails to render without them.
 | Tetragon | process, in-kernel | Panel: what anything but the server may open or connect to. Task pods: no escalation syscalls, every connect audited, no exemptions. |
 
 `upstream-runner.yaml`, `upstream-admission.yaml` and `_upstream_helpers.tpl` are copied from
-`deploy/helm/artex` with helpers renamed `artex.*` to `upstream.*`. Copy them again after an
+`deploy/helm/artex` with helpers renamed `artex.*` to `upstream.*`, plus the changes marked
+`artex-ops:` (runner Secret, pull secrets). Copy them again after an
 upstream merge: the admission CEL must match `sandbox/kube.go`
 (`deploy/helm/test/check.sh` tests that pairing upstream).
 
@@ -53,8 +54,9 @@ else. Tetragon can, by binary and uid. That is why both exist.
 - An LLM gateway. Direct provider access is not supported.
 - Kubernetes 1.31+ (ValidatingAdmissionPolicy) and the right to create cluster-scoped
   ValidatingAdmissionPolicies and bindings.
-- Runner, worker and egress-proxy images (`images.*`). Task pods get no imagePullSecrets (the
-  admission policies refuse them): the node must pull worker and egress-proxy without one.
+- Runner, worker and egress-proxy images (`images.*`). For a private registry set
+  `sandbox.taskImagePullSecret`: the task ServiceAccount carries it and the admission policy admits
+  exactly that one (upstream admits none; this is the one local change to the vendored files).
 - A Secret with `ARTEX_RUNNER_TOKEN` (`runner.existingSecret`), read by the panel and the runner.
 - `sandbox.clusterCIDRs` (pod, service, node CIDRs) and `networkPolicy.apiServerCIDRs`
   (kubernetes Service IP and API server endpoints):

@@ -42,6 +42,9 @@ sandbox:
   landlock: enforce
   globalDefaultPriorityClass: ""
   podReadyTimeout: 2m
+  # Pull secret for worker and egress-proxy pods (set on the task ServiceAccount). Upstream
+  # admits none; empty keeps that. The kubelet uses it for pulls only: it is never mounted.
+  taskImagePullSecret: ""
   worker:
     cpuLimit: "2"
     memoryLimit: 2Gi
