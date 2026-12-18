@@ -9,7 +9,8 @@ yq --version
 
 # Published versions are immutable, so a chart change without a version bump never reaches the
 # registry. On main the merge-base is HEAD and the diff is empty; publish guards main instead.
-git fetch -q origin main
+# No fetch: the agent's full clone already has origin/main, and .git is root-owned (uid 1001
+# cannot write FETCH_HEAD).
 base=$(git merge-base origin/main HEAD)
 if git diff --quiet "$base" HEAD -- "$chart" ":!$chart/ci" ":!$chart/README.md"; then
   echo "chart unchanged since $base"
