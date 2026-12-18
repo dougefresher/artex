@@ -37,6 +37,14 @@ spec:
         - ports:
             - port: {{ $.Values.database.port | quote }}
               protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            {{- include "upstream.selector" (list $ "runner") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "8789"
+              protocol: TCP
     {{- with $.Values.llm.gateway.endpointSelector }}
     - toEndpoints:
         - matchLabels:

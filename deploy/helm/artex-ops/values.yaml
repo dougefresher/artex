@@ -8,6 +8,58 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
+# Runner, task worker and task egress proxy (upstream key names: the vendored upstream-*.yaml read them).
+# Task pods get no imagePullSecrets (the admission policies refuse them): the node must pull
+# worker and egressProxy on its own (public registry or containerd registry auth on the node).
+images:
+  tag: ""         # fallback tag for the three images below
+  runner:
+    repository: ghcr.io/corsa-labs/artex-runner
+    tag: ""
+    digest: ""
+  worker:
+    repository: ghcr.io/corsa-labs/artex-worker
+    tag: ""
+    digest: ""
+  egressProxy:
+    repository: ghcr.io/corsa-labs/artex-egress-proxy
+    tag: ""
+    digest: ""
+  pullPolicy: IfNotPresent
+
+# artex-runner creates one worker pod and one egress-proxy pod per task (ARTEX_SANDBOX=required).
+runner:
+  existingSecret: ""   # Secret with key ARTEX_RUNNER_TOKEN, read by the panel and the runner
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+
+# Passed to the runner as in the upstream chart (deploy/helm/artex/values.yaml documents each key).
+sandbox:
+  runtimeClassName: ""
+  landlock: enforce
+  globalDefaultPriorityClass: ""
+  podReadyTimeout: 2m
+  # Pull secret for worker and egress-proxy pods (set on the task ServiceAccount). Upstream
+  # admits none; empty keeps that. The kubelet uses it for pulls only: it is never mounted.
+  taskImagePullSecret: ""
+  worker:
+    cpuLimit: "2"
+    memoryLimit: 2Gi
+  # Required: pod, service and node CIDRs (network addresses, at most 8). No task scope opens them.
+  clusterCIDRs: []
+  proxyDeniedCIDRs: []
+  dns:
+    namespace: kube-system
+    podLabels:
+      k8s-app: kube-dns
+
+networkPolicy:
+  # Required: kubernetes Service IP and API server endpoint addresses (/32, at most 8).
+  apiServerCIDRs: []
+
 # External PostgreSQL only. The Secret must hold a full libpq URI (CNPG <cluster>-app `uri` works as-is).
 database:
   existingSecret: ""
@@ -67,6 +119,13 @@ persistence:
     size: 64Mi
     annotations: {}
     selector: {}
+  # tasks/ (workspaces) and egress-audit/ (per-task egress.jsonl). Mounted by the panel, the runner
+  # and each task pod (its own sub-directory). ReadWriteOnce pins all of them to the runner's node.
+  sandbox:
+    existingClaim: ""
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 20Gi
 
 serviceAccount:
   create: true
@@ -206,6 +265,11 @@ tetragon:
     noEscalation:
       enabled: true
     auditExec:
+      enabled: true
+    # Runner-created worker and egress-proxy pods. No server exemption: everything in them is untrusted.
+    taskNoEscalation:
+      enabled: true
+    taskAuditConnect:
       enabled: true
   extraPolicies: []      # tpl-rendered TracingPolicyNamespaced specs (same mechanics as extraTpl)
 

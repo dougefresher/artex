@@ -188,5 +188,58 @@ spec:
       {{- include "artex.tetragon.uidData" . | nindent 6 }}
       {{- include "artex.tetragon.selectors" (dict "root" .) | nindent 6 }}
 {{- end }}
+{{- $taskSel := list (dict "matchNamespaces" (list (dict "namespace" "Pid" "operator" "NotIn" "values" (list "host_ns")))) }}
+{{- if $p.taskNoEscalation.enabled }}
+---
+# Runner-created task pods: no server lives there, so no binary/uid exemption. Only the host PID
+# namespace is excluded: runc joins the pod with setns on every exec the runner makes.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-task-no-escalation
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  options:
+    - name: policy-mode
+      value: {{ $p.taskNoEscalation.mode | default $t.mode | quote }}
+  podSelector:
+    matchLabels:
+      artex.managed_by: artex-runner
+  kprobes:
+    {{- range $call := list "sys_ptrace" "sys_process_vm_readv" "sys_process_vm_writev" "sys_setns" "sys_unshare" "sys_mount" "sys_init_module" "sys_finit_module" "sys_bpf" }}
+    - call: {{ $call }}
+      syscall: true
+      selectors:
+        {{- range $taskSel }}
+        - matchNamespaces:
+            {{- toYaml .matchNamespaces | nindent 12 }}
+          matchActions:
+            - action: Sigkill
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- if $p.taskAuditConnect.enabled }}
+---
+# Audit trail only: every connection a task pod opens, attributed by pod (one pod pair per task).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ $name }}-task-audit-connect
+  labels:
+    {{- include "artex.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      artex.managed_by: artex-runner
+  kprobes:
+    - call: tcp_connect
+      syscall: false
+      args:
+        - index: 0
+          type: sock
+      selectors:
+        {{- toYaml $taskSel | nindent 8 }}
+{{- end }}
 {{- include "artex.renderTpl" (dict "items" $t.extraPolicies "ctx" $) }}
 {{- end }}

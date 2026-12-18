@@ -37,3 +37,11 @@ extraTpl:
       name: {{ include "artex.fullname" . }}-extra
     data:
       release: {{ .Release.Name | quote }}
+images:
+  tag: "0.8.0"
+runner:
+  existingSecret: artex-runner
+sandbox:
+  clusterCIDRs: [10.244.0.0/16, 10.96.0.0/12, 172.29.0.0/16]
+networkPolicy:
+  apiServerCIDRs: [10.96.0.1/32, 172.29.0.1/32]

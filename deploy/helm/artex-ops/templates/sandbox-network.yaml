@@ -1,0 +1,86 @@
+{{- $full := include "upstream.fullname" . }}
+{{- $ns := .Release.Namespace }}
+{{- /* Not behind cilium.networkPolicy.enabled: these hold a compromised runner, which could otherwise
+       start a task pod without its per-task policies. */}}
+# No traffic for any pod the runner creates unless its per-task NetworkPolicies allow it. The runner
+# adds a pair per task (worker to its proxy; proxy to DNS, the internet and the task scope).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-tasks-default-deny
+  labels:
+    {{- include "upstream.labels" (list . "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      artex.managed_by: artex-runner
+  policyTypes: ["Ingress", "Egress"]
+---
+# Cilium deny rules win over every allow, including the per-task NetworkPolicies the runner writes:
+# whatever a runner bug or a compromised runner allows, task pods never reach the release, the
+# database, the LLM gateway, the API server, the nodes or private address space.
+# CIDR rules do not select cluster pods (Cilium matches those by identity), so cluster DNS and the
+# task's own proxy Service stay reachable through the allow rules.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $full }}-tasks-deny
+  labels:
+    {{- include "upstream.labels" (list . "network") | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      artex.managed_by: artex-runner
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- with .Values.database.endpointSelector }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.database.namespace | default $ns }}
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
+        {{- with .Values.llm.gateway.endpointSelector }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.llm.gateway.namespace | default $ns }}
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
+    - toEntities: [kube-apiserver, host, remote-node, health, ingress]
+    - toCIDRSet:
+        {{- range .Values.cilium.networkPolicy.scanning.exceptCIDRs }}
+        - cidr: {{ . }}
+        {{- end }}
+  ingressDeny:
+    - fromEntities: [world, remote-node, ingress]
+---
+# Only the panel calls the runner. The runner talks only to the API server (exec into task pods
+# goes through it). kube-apiserver entity, not ipBlock: Cilium does not match the API server by CIDR
+# unless policy-cidr-match-mode includes nodes.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $full }}-runner
+  labels:
+    {{- include "upstream.labels" (list . "runner") | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "upstream.selector" (list . "runner") | nindent 6 }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            {{- include "artex.selectorLabels" . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "8789"
+              protocol: TCP
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP
