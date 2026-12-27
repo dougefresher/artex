@@ -101,7 +101,30 @@ extraEnvFrom: []
 # Panel HTTP port: container, Service, routes, Cilium ingress and the Tetragon
 # agent-no-panel-api rule. One value on purpose: the policy matches the port an agent dials.
 port: 8787
-extraArgs: []           # appended to -addr :<port> -proxy 127.0.0.1:8788
+extraArgs: []           # appended to -addr :<port> -proxy <bind>:8788
+
+# Expose the panel's traffic recording proxy on :8788 and chain sandboxed task egress proxies
+# through it while traffic capture is on (also mounts the capture CA read-only in worker pods).
+recordingProxy:
+  enabled: false
+
+# OpenTelemetry OTLP/HTTP trace export (chat {model} and execute_tool {tool} spans).
+otel:
+  enabled: false
+  # OTLP/HTTP endpoint (port 4318, not gRPC 4317), e.g. http://otel-collector.monitoring.svc.cluster.local:4318
+  endpoint: ""
+  # Optional Secret holding OTEL_EXPORTER_OTLP_HEADERS (e.g. "Authorization=Bearer <token>").
+  existingSecret: ""
+  headersKey: headers
+  # Export LLM reply text and tool args/results: "" (off) | SPAN_ONLY | SPAN_AND_EVENT (prompts never exported).
+  captureContent: ""
+  # Also export model reasoning when captureContent is set.
+  captureReasoning: false
+  # In-cluster collector Cilium egress target (or use fqdns below for an external collector).
+  endpointSelector: {}
+  namespace: ""
+  port: 4318
+  fqdns: []              # external collector instead: [{matchName: otel.example.com}]
 
 persistence:
   data:

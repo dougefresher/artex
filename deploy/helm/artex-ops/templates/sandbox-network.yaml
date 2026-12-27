@@ -33,9 +33,15 @@ spec:
       artex.managed_by: artex-runner
   egressDeny:
     - toEndpoints:
+        {{- if .Values.recordingProxy.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            {{- include "upstream.selector" (list . "runner") | nindent 12 }}
+        {{- else }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $ns }}
             app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- end }}
         {{- with .Values.database.endpointSelector }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $.Values.database.namespace | default $ns }}
@@ -46,6 +52,21 @@ spec:
             k8s:io.kubernetes.pod.namespace: {{ $.Values.llm.gateway.namespace | default $ns }}
             {{- toYaml . | nindent 12 }}
         {{- end }}
+        {{- if and .Values.otel.enabled .Values.otel.endpointSelector }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.otel.namespace | default $ns }}
+            {{- toYaml .Values.otel.endpointSelector | nindent 12 }}
+        {{- end }}
+    {{- if .Values.recordingProxy.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            {{- include "artex.selectorLabels" . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.port | quote }}
+              protocol: TCP
+    {{- end }}
     - toEntities: [kube-apiserver, host, remote-node, health, ingress]
     - toCIDRSet:
         {{- range .Values.cilium.networkPolicy.scanning.exceptCIDRs }}
@@ -53,6 +74,26 @@ spec:
         {{- end }}
   ingressDeny:
     - fromEntities: [world, remote-node, ingress]
+{{- if .Values.recordingProxy.enabled }}
+---
+# Workers never reach the panel on any port, including the recording proxy (:8788).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $full }}-workers-deny
+  labels:
+    {{- include "upstream.labels" (list . "network") | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      artex.managed_by: artex-runner
+      artex.component: worker
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
 ---
 # Only the panel calls the runner. The runner talks only to the API server (exec into task pods
 # goes through it). kube-apiserver entity, not ipBlock: Cilium does not match the API server by CIDR

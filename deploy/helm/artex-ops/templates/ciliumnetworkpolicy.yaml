@@ -18,6 +18,17 @@ spec:
         - ports:
             - port: {{ $.Values.port | quote }}
               protocol: TCP
+    {{- if $.Values.recordingProxy.enabled }}
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            artex.managed_by: artex-runner
+            artex.component: egress-proxy
+      toPorts:
+        - ports:
+            - port: "8788"
+              protocol: TCP
+    {{- end }}
   egress:
     # The DNS L7 rule feeds the Cilium FQDN cache; toFQDNs rules below depend on it.
     - toEndpoints:
@@ -45,6 +56,37 @@ spec:
         - ports:
             - port: "8789"
               protocol: TCP
+    {{- if $.Values.recordingProxy.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            artex.managed_by: artex-runner
+            artex.component: egress-proxy
+      toPorts:
+        - ports:
+            - port: "3129"
+              protocol: TCP
+    {{- end }}
+    {{- if $.Values.otel.enabled }}
+    {{- with $.Values.otel.endpointSelector }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.otel.namespace | default $ns }}
+            {{- toYaml . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.otel.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- with $.Values.otel.fqdns }}
+    - toFQDNs:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.otel.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- end }}
     {{- with $.Values.llm.gateway.endpointSelector }}
     - toEndpoints:
         - matchLabels:
@@ -113,6 +155,9 @@ spec:
 {{- $names = list (printf "**.%s" (.Values.cilium.networkPolicy.clusterDomain | default "cluster.local")) -}}
 {{- range $np.allowFQDNs }}{{ $names = concat $names .names }}{{ end -}}
 {{- range .Values.llm.gateway.fqdns }}{{ $names = append $names (.matchName | default .matchPattern) }}{{ end -}}
+{{- if .Values.otel.enabled -}}
+{{- range .Values.otel.fqdns }}{{ $names = append $names (.matchName | default .matchPattern) }}{{ end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- range uniq $names }}

@@ -115,4 +115,15 @@ podSelector:
 {{- if and .Values.cilium.networkPolicy.enabled (not .Values.database.endpointSelector) -}}
 {{- fail "cilium.networkPolicy needs database.endpointSelector, otherwise the panel cannot reach PostgreSQL" -}}
 {{- end -}}
+{{- if .Values.otel.enabled -}}
+{{- if not .Values.otel.endpoint -}}
+{{- fail "otel.endpoint is required when otel.enabled is true" -}}
+{{- end -}}
+{{- if and .Values.otel.captureContent (not (has (.Values.otel.captureContent | upper) (list "NO_CONTENT" "SPAN_ONLY" "SPAN_AND_EVENT"))) -}}
+{{- fail "otel.captureContent must be empty, NO_CONTENT, SPAN_ONLY, or SPAN_AND_EVENT" -}}
+{{- end -}}
+{{- if and .Values.cilium.networkPolicy.enabled (not .Values.otel.endpointSelector) (not .Values.otel.fqdns) -}}
+{{- fail "cilium.networkPolicy needs otel.endpointSelector or otel.fqdns when otel.enabled is true" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
