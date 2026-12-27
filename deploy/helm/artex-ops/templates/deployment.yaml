@@ -37,8 +37,12 @@ spec:
       priorityClassName: {{ . }}
       {{- end }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- $psc := deepCopy (.Values.podSecurityContext | default dict) }}
+      {{- with .Values.sandbox.selinuxLevel }}
+      {{- $_ := set $psc "seLinuxOptions" (dict "level" .) }}
+      {{- end }}
       securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        {{- toYaml $psc | nindent 8 }}
       # emptyDir is 0777 without the sticky bit; ARTEX refuses to start because uid 10001
       # could then swap /tmp/norma, which root writes background-task output into.
       initContainers:

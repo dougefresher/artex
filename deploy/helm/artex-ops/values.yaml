@@ -41,6 +41,7 @@ sandbox:
   runtimeClassName: ""
   landlock: enforce
   globalDefaultPriorityClass: ""
+  selinuxLevel: ""
   podReadyTimeout: 2m
   # Pull secret for worker and egress-proxy pods (set on the task ServiceAccount). Upstream
   # admits none; empty keeps that. The kubelet uses it for pulls only: it is never mounted.
