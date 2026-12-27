@@ -327,6 +327,10 @@ type Traffic struct {
 	// captureToken authenticates the capture marker of a sandbox egress
 	// proxy (CaptureToken).
 	captureToken string
+	// requireCaptureRemote refuses non-loopback proxy requests that omit an
+	// authenticated capture marker (ARTEX_PROXY_REQUIRE_CAPTURE_REMOTE), so a
+	// compromised task egress proxy cannot use the panel as an open forward proxy.
+	requireCaptureRemote bool
 	// oob, when set, correlates active task OOB tokens found in outgoing
 	// request URL/headers/body with the recorded exchange id and contributes
 	// callback signals to passive scans.
@@ -464,7 +468,8 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable(), captureToken: rand.Text(), taskAuthKey: []byte(rand.Text())}
+	requireCaptureRemote, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("ARTEX_PROXY_REQUIRE_CAPTURE_REMOTE")))
+	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable(), captureToken: rand.Text(), requireCaptureRemote: requireCaptureRemote, taskAuthKey: []byte(rand.Text())}
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err

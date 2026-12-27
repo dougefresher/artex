@@ -133,6 +133,10 @@ spec:
             - name: ARTEX_TRUSTED_PROXIES
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- if .Values.recordingProxy.enabled }}
+            - name: ARTEX_PROXY_REQUIRE_CAPTURE_REMOTE
+              value: "true"
+            {{- end }}
             {{- if .Values.otel.enabled }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.endpoint | quote }}
