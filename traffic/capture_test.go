@@ -420,3 +420,67 @@ func TestFlowTasksReleasedWithoutRecording(t *testing.T) {
 		t.Fatalf("websocket task_id = %q, want 42", gotTaskID)
 	}
 }
+
+func TestAdmitRequireCaptureRemote(t *testing.T) {
+	newReq := func(peer, proxyAuth string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787/api/tasks", nil)
+		req.RemoteAddr = peer
+		if proxyAuth != "" {
+			req.Header.Set("Proxy-Authorization", proxyAuth)
+		}
+		return req
+	}
+	basic := func(creds string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(creds))
+	}
+
+	tr := &Traffic{captureToken: "tok", requireCaptureRemote: true, taskAuthKey: []byte("task-key")}
+	taskCred := basic(TaskMarkerUser + ":42." + tr.signTaskID("42"))
+	validCapture := basic(CaptureMarkerUser + ":3129:tok:42")
+
+	for _, tc := range []struct {
+		name      string
+		peer      string
+		auth      string
+		wantAllow bool
+		wantLeg   string
+	}{
+		{"remote_no_auth", "10.244.0.9:40000", "", false, ""},
+		{"remote_mapped_v6_no_auth", "[::ffff:10.244.0.9]:40000", "", false, ""},
+		{"remote_task_attribution_only", "10.244.0.9:40001", taskCred, false, ""},
+		{"unparseable_peer", "not-an-addr", "", false, ""},
+		{"remote_valid_capture", "10.244.0.9:40002", validCapture, true, "http://10.244.0.9:3129"},
+		{"loopback_v4_no_auth", "127.0.0.1:40000", "", true, ""},
+		{"loopback_v6_no_auth", "[::1]:40000", "", true, ""},
+		{"loopback_mapped_v6_no_auth", "[::ffff:127.0.0.1]:40000", "", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.New()
+			tr.conns.Store(connKey(tc.peer), id)
+			t.Cleanup(func() {
+				tr.conns.Delete(connKey(tc.peer))
+				tr.routes.Delete(id)
+			})
+			rec := httptest.NewRecorder()
+			ok, err := tr.admit(rec, newReq(tc.peer, tc.auth))
+			if ok != tc.wantAllow || (err == nil) != tc.wantAllow {
+				t.Fatalf("admit(%q) = (%v, %v), want allow=%v", tc.peer, ok, err, tc.wantAllow)
+			}
+			if tc.wantLeg != "" {
+				r, _ := tr.routes.Load(id)
+				rt := r.(*upstreamRoute)
+				if !rt.chained || rt.leg == nil || rt.leg.String() != tc.wantLeg {
+					t.Fatalf("route = %+v, want chained leg %q", rt, tc.wantLeg)
+				}
+			}
+		})
+	}
+
+	// Default (requireCaptureRemote=false) preserves unchained remote access.
+	open := &Traffic{captureToken: "tok"}
+	id := uuid.New()
+	open.conns.Store("10.244.0.9:40003", id)
+	if ok, err := open.admit(httptest.NewRecorder(), newReq("10.244.0.9:40003", "")); !ok || err != nil {
+		t.Fatalf("default admit(remote, no auth) = (%v, %v), want (true, nil)", ok, err)
+	}
+}

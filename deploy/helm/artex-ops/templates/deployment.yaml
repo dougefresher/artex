@@ -37,8 +37,12 @@ spec:
       priorityClassName: {{ . }}
       {{- end }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- $psc := deepCopy (.Values.podSecurityContext | default dict) }}
+      {{- with .Values.sandbox.selinuxLevel }}
+      {{- $_ := set $psc "seLinuxOptions" (dict "level" .) }}
+      {{- end }}
       securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        {{- toYaml $psc | nindent 8 }}
       # emptyDir is 0777 without the sticky bit; ARTEX refuses to start because uid 10001
       # could then swap /tmp/norma, which root writes background-task output into.
       initContainers:
@@ -62,12 +66,11 @@ spec:
         - name: artex
           image: {{ include "artex.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          # The proxy stays on loopback: only processes in the pod record through it.
           args:
             - -addr
             - :{{ .Values.port }}
             - -proxy
-            - 127.0.0.1:8788
+            - {{ ternary "0.0.0.0:8788" "127.0.0.1:8788" .Values.recordingProxy.enabled }}
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -75,6 +78,11 @@ spec:
             - name: http
               containerPort: {{ .Values.port }}
               protocol: TCP
+            {{- if .Values.recordingProxy.enabled }}
+            - name: proxy
+              containerPort: 8788
+              protocol: TCP
+            {{- end }}
           env:
             # Agent commands run in per-task worker pods created by the runner, never in this pod.
             - name: ARTEX_SANDBOX
@@ -124,6 +132,29 @@ spec:
             {{- with .Values.trustedProxies }}
             - name: ARTEX_TRUSTED_PROXIES
               value: {{ join "," . | quote }}
+            {{- end }}
+            {{- if .Values.recordingProxy.enabled }}
+            - name: ARTEX_PROXY_REQUIRE_CAPTURE_REMOTE
+              value: "true"
+            {{- end }}
+            {{- if .Values.otel.enabled }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.otel.endpoint | quote }}
+            {{- with .Values.otel.existingSecret }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: {{ $.Values.otel.headersKey }}
+            {{- end }}
+            {{- with .Values.otel.captureContent }}
+            - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.otel.captureReasoning }}
+            - name: ARTEX_OTEL_CAPTURE_REASONING
+              value: "true"
+            {{- end }}
             {{- end }}
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}

@@ -17,3 +17,9 @@ spec:
       port: {{ .Values.port }}
       targetPort: http
       protocol: TCP
+    {{- if .Values.recordingProxy.enabled }}
+    - name: proxy
+      port: 8788
+      targetPort: proxy
+      protocol: TCP
+    {{- end }}

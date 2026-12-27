@@ -449,11 +449,18 @@ func (t *Traffic) admit(w http.ResponseWriter, req *http.Request) (bool, error) 
 			return false, errors.New("capture marker refused from " + key)
 		}
 		route = &upstreamRoute{leg: leg, chained: true, taskID: taskID, bashCallToken: callToken}
+	} else if t.requireCaptureRemote && !isLoopbackPeer(req.RemoteAddr) {
+		return false, errors.New("capture marker required from remote peer " + key)
 	} else if taskID, callToken := t.verifyTaskAttribution(auth); taskID != "" {
 		route = &upstreamRoute{taskID: taskID, bashCallToken: callToken}
 	}
 	t.routes.LoadOrStore(id, route)
 	return restoreHost(route, req, auth)
+}
+
+func isLoopbackPeer(peer string) bool {
+	ap, err := netip.ParseAddrPort(peer)
+	return err == nil && ap.Addr().Unmap().IsLoopback()
 }
 
 // restoreHost gives req the Host its marker names. Only a sandbox egress proxy
