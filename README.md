@@ -388,6 +388,9 @@ worker remains confined to the intent it claimed.
 - **Optional Ghidra static analysis**: a self-hosted sidecar gives the agent `ghidra_*` tools to
   decompile functions, extract strings and rank attack surface in native binaries; see
   [`docs/ghidra.md`](docs/ghidra.md).
+- **Metadata of compiled programs**: `ingest_binary_surface` reads architecture, hardening checks,
+  imports and embedded addresses of ELF, PE and Mach-O files without a sidecar and without running
+  them; see [`docs/binary-surface.md`](docs/binary-surface.md).
 - **Web search**: the agent's search tool uses Brave, Tavily or the opt-in Keenable backend,
   configured in **System → Settings** with the key encrypted at rest; search can also egress
   through its own proxy.
@@ -741,6 +744,24 @@ root, paste the key, then click the **↻** button next to *Model* to load the p
 catalog (`GET /v1/models`) and pick a model; models the provider adds later appear on the
 next refresh. For example, a gateway at `https://api.example.com/v1` uses an API key from its
 console.
+
+For a copyable generic example, an OpenAI-compatible gateway at
+`https://api.provider.example/v1` uses standard Bearer authentication. In **System → LLM**,
+create a profile with format **OpenAI**, Base URL `https://api.provider.example/v1`, and your
+API key, then refresh the model catalog and pick a model the gateway exposes. Or configure
+it from the environment:
+
+```bash
+export ARTEX_LLM_PROVIDER=openai
+export ARTEX_LLM_BASE_URL=https://api.provider.example/v1
+export ARTEX_LLM_MODEL="<model-id-from-the-catalog>"
+export OPENAI_API_KEY="<your-api-key>"
+```
+
+The `.example` domain is a reserved placeholder: substitute the `/v1` base URL, key, and
+model id of your OpenAI-compatible gateway. The gateway's data-retention policy is its
+own — check it before sending task data. See [LLM data retention](docs/llm-data-retention.md)
+for what ARTEX stores locally.
 
 **Bedrock gateway**: select **Bedrock gateway** in System → LLM for a gateway that
 exposes the Bedrock `InvokeModel` and `InvokeModelWithResponseStream` paths and accepts
