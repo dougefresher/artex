@@ -409,8 +409,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			log.Printf("[tools] seed DNSLog failed: %v", err)
 		}
 		if m.oob != nil && m.oob.store != nil {
-			if err := s.seedOOBProbe(); err != nil {
-				log.Printf("[tools] seed oob_probe failed: %v", err)
+			if err := s.seedOOBTools(); err != nil {
+				log.Printf("[tools] seed oob tools failed: %v", err)
 			}
 		}
 		s.seedOrchestrationTools() // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
@@ -712,7 +712,8 @@ func (s *Server) Wait(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
-		return nil
+		// Producers may have published after the side-question ticker stopped.
+		return s.flushSideSnapshotsAt(ctx, time.Time{}, 0)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -1388,6 +1389,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/findings/{id}/retests", perm.Authenticated, s.listFindingRetests)
 	s.handle(mux, "GET /api/exploration/findings/retests/active", perm.Authenticated, s.listActiveFindingRetests)
 	s.handle(mux, "POST /api/exploration/findings/{id}/retests", perm.Authenticated, s.startFindingRetest)
+	s.handle(mux, "GET /api/exploration/findings/{id}/poc-bundle", perm.Authenticated, s.getFindingPoCBundle)
+	s.handle(mux, "POST /api/exploration/findings/{id}/verify-replay", perm.Authenticated, s.verifyFindingReplay)
 	s.handle(mux, "PATCH /api/exploration/findings/{id}", perm.Authenticated, s.patchFinding)
 	s.handle(mux, "POST /api/exploration/findings/bulk-status", perm.Authenticated, s.bulkPatchFindingStatus)
 	s.handle(mux, "POST /api/exploration/findings/bulk-report-state", perm.Authenticated, s.bulkPatchFindingReportState)
@@ -3178,14 +3181,23 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Kind   string `json:"kind"`
 		Value  string `json:"value"`
+		Port   *int   `json:"port,omitempty"`
 		Reason string `json:"reason"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "invalid JSON")
 		return
 	}
+	explicitPort := 0
+	if body.Port != nil {
+		if *body.Port < 0 || *body.Port > 65535 {
+			writeErr(w, 400, fmt.Sprintf("invalid port %d: must be between 0 and 65535", *body.Port))
+			return
+		}
+		explicitPort = *body.Port
+	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
-	ts, err := as.AddOperatorScope(taskID, body.Kind, body.Value, body.Reason)
+	ts, err := as.AddOperatorScopeWithPort(taskID, body.Kind, body.Value, explicitPort, body.Reason)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -3215,7 +3227,13 @@ func notifyScopeApproval(t *Task, ts db.TaskScope) bool {
 
 // scopeApprovalTarget names a task scope row in an approval trigger.
 func scopeApprovalTarget(ts db.TaskScope) string {
-	for _, label := range []string{ts.Domain, ts.Net, ts.Value, ts.CompanyName} {
+	if ts.Domain != "" {
+		return db.FormatScopeDomainWire(ts.Domain, false, ts.Port)
+	}
+	if ts.Net != "" {
+		return db.FormatScopeCIDRWire(ts.Net, ts.Port)
+	}
+	for _, label := range []string{ts.Value, ts.CompanyName} {
 		if label != "" {
 			return label
 		}
@@ -5933,7 +5951,7 @@ func (s *Server) startTaskChat(t *Task, turn taskChatTurn) (mode, reply string, 
 			// Splice the list of [absolute paths] of uploaded attachments into the message sent to the agent; it uses them to open files via Read/Bash.
 			// mainDir = the main agent's run directory (its CWD, tasks/<id>/main), the same call as chatUpload's target dir and the agent itself.
 			mainDir := agent.EnsureRunDir(s.m.dir, maTaskID, 0)
-			agentMsg := composeAgentMessage(agentMessage, turn.Attachments, mainDir)
+			agentMsg := composeAgentMessage(agentMessage, turn.Attachments, taskChatAttachmentBase(mainDir))
 			// Tag the turn for the target gate: the task, the "mainagent" lane and the approval scope.
 			gctx := intercept.WithTaskContext(ctx, t.ID, "mainagent", func(a db.Activity) {
 				a.Worker = "mainagent"
