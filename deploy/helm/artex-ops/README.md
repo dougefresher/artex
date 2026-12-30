@@ -77,8 +77,12 @@ The registry is private; `helm registry login packages.buildkite.com` with a reg
 before pulling. Versions up to 0.3.1 were also published to `oci://ghcr.io/dougefresher/charts/artex`.
 
 ```sh
-helm upgrade --install artex oci://packages.buildkite.com/dougefresher/charts/artex --version 0.3.3 -n artex --rollback-on-failure -f my-values.yaml
+helm upgrade --install artex oci://packages.buildkite.com/dougefresher/charts/artex --version 0.3.6 -n artex --rollback-on-failure -f my-values.yaml
 ```
+
+Upgrade the chart and all four images together, with no `artex.managed_by=artex-runner` pods or
+Services left: the admission policies accept only the proxy pods of the matching runner, and the
+runner does not add new ports to an existing task Service. 0.3.6 needs images with upstream #2598.
 
 From a checkout, start from `ci/test-values.yaml`; keep your copy out of git (`values-test.yaml`
 is ignored):

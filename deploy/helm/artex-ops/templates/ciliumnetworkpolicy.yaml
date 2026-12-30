@@ -56,6 +56,16 @@ spec:
         - ports:
             - port: "8789"
               protocol: TCP
+    # Panel-run target tools (RawHTTP, WebFetch, ...) dial through the task's egress proxy.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            artex.managed_by: artex-runner
+            artex.component: egress-proxy
+      toPorts:
+        - ports:
+            - port: "3130"
+              protocol: TCP
     {{- if $.Values.recordingProxy.enabled }}
     - toEndpoints:
         - matchLabels:
