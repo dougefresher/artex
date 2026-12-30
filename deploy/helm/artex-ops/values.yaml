@@ -49,6 +49,8 @@ sandbox:
   worker:
     cpuLimit: "2"
     memoryLimit: 2Gi
+    heavyMemoryMiB: 0           # 0 = off; otherwise 512..32768 and above memoryLimit
+    heavyMemoryRequestMiB: 128
   # Required: pod, service and node CIDRs (network addresses, at most 8). No task scope opens them.
   clusterCIDRs: []
   proxyDeniedCIDRs: []
