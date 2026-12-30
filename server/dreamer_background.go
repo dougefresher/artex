@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -243,15 +242,19 @@ func dreamerRequestConfig(cfg agent.Config) (agent.Config, bool) {
 }
 
 // dreamerThinksByDefault reports whether an OpenAI Chat Completions profile
-// without thinking settings still gets hidden reasoning. The DeepSeek API enables
-// thinking unless the request turns it off and counts it against max_tokens.
-// Other endpoints keep their request shape, also when they serve a DeepSeek model.
+// without thinking settings still gets hidden reasoning. DeepSeek models enable
+// thinking by default on both api.deepseek.com and OpenAI-compatible gateways
+// (Fireworks, LiteLLM, etc.) and count it against max_tokens. Gateways that
+// reject the optional thinking field fall back via dreamerThinkingFieldRejected.
 func dreamerThinksByDefault(cfg agent.Config) bool {
-	if cfg.ThinkingType != "" || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.Model)), "deepseek-") {
+	if cfg.ThinkingType != "" {
 		return false
 	}
-	u, err := url.Parse(llm.Config{Format: cfg.Format, BaseURL: cfg.BaseURL}.ResolvedBaseURL())
-	return err == nil && strings.EqualFold(u.Hostname(), "api.deepseek.com")
+	model := strings.ToLower(strings.TrimSpace(cfg.Model))
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		model = model[i+1:]
+	}
+	return strings.HasPrefix(model, "deepseek-")
 }
 
 var dreamerThinkingFieldRejectionRE = regexp.MustCompile(`(?i)(?:(?:unknown|unexpected|unsupported|unrecognized|invalid|extra|no\s+such|bad)\s+(?:(?:request|input|body|json|api|extra|top[- ]level)\s+)*(?:(?:keyword\s+)?(?:field|parameter|param|property|key|argument|option|member|value))?s?\s*(?:name\s*)?[:=]?\s*['"\x60]?thinking(?:\.type)?['"\x60]?(?:$|[^a-z0-9_-])|(?:^|[^a-z0-9_-])['"\x60]?thinking(?:\.type)?['"\x60]?(?:\s*[:=]\s*[^;.,\n]{0,80}?)?\s+(?:is\s+|are\s+|was\s+)?(?:not\s+supported|not\s+allowed|not\s+permitted|unsupported|invalid|unknown|unexpected|unrecognized|disallowed|not\s+recognized))`)
