@@ -10,6 +10,9 @@ reviews:
     - "!docs/**"
     - "!docker-compose*.yml"
     - "!web/package-lock.json"
+    - "!sandbox/docker*.go"
+    - "!sandbox/*compose*_test.go"
+    - "!sandbox/adb*.go"
   auto_review:
     enabled: true
     drafts: false
