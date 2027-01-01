@@ -223,3 +223,14 @@ func TestTaskTemplateMissingCategoryIsBadRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateTaskTemplateRequestLimit(t *testing.T) {
+	atLimit := strings.Repeat("a", db.MaxTaskTemplateTextRunes)
+	overLimit := atLimit + "b"
+	if err := validateTaskTemplateRequest(taskTemplateRequest{Description: &atLimit, Goal: &atLimit}); err != nil {
+		t.Fatalf("request at limit rejected: %v", err)
+	}
+	if err := validateTaskTemplateRequest(taskTemplateRequest{Goal: &overLimit}); err == nil {
+		t.Fatal("request over limit accepted, want error")
+	}
+}
