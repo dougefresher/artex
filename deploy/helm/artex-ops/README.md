@@ -298,6 +298,58 @@ still in monitor after each upgrade.
 `no-escalation` may be too strict for tools that `unshare` (Chromium, some
 scanners). Check monitoring output before enforcing.
 
+### Kernel support (Linux 7.x)
+
+Tetragon's highest compiled BPF object tier is
+[`v61`](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/config/config_linux.go#L195-L201)
+(`>= 6.1`:
+[`bpf_generic_kprobe_v61.o`, `bpf_multi_kprobe_v61.o`, `bpf_generic_fentry_v61.o`, `bpf_generic_lsm_core_v61.o`](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/config/config_linux.go#L61-L152)).
+Moving from a modern 6.x kernel to 7.x does not unlock a new Tetragon program
+tier by itself, but on Linux 7.x (verified on `7.3.11-zen1-2-zen` with Tetragon
+`v1.8.0`) every single one of Tetragon's
+[23 probed BPF features](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/bpf/probes.go#L6-L30)
+reports `true`:
+
+- **Full `v61` BPF tier (`large`, `mix_bpf_and_tail_calls`):** Higher
+  instruction budgets, BPF loops, deeper path resolution, and `ringbuf` event
+  streaming without hitting older verifier ceilings.
+- **Synchronous in-kernel enforcement (`fmodret`, `fmodret_syscall`,
+  `override_return`, `lsm`, `signal`):** `protect-secrets`, `protect-procmem`,
+  `agent-no-db`, and `agent-no-panel-api` return `EACCES`/`EPERM` inline before
+  the kernel completes the call, closing TOCTOU gaps while keeping self-tests
+  and debug shells alive. `no-escalation` kills offending tasks in-kernel via
+  `bpf_send_signal`. Native BPF LSM (`lsm: true`) is available for policies that
+  do not need kprobe-only `data` selectors.
+- **Low-overhead attachment primitives (`kprobe_multi`, `uprobe_multi`,
+  `fentry`, `get_func_ret`, `link_pin`, `missed_stats_kprobe*`):** Single-program
+  multi-function attachment for `no-escalation` and `audit-connect` (the four
+  `security_*` `Override` policies still set `disable-kprobe-multi: "true"`
+  because Tetragon disallows `Override` over `kprobe_multi`), trampoline-based
+  `fentry`/`fexit`, and kernel-side missed-probe accounting.
+- **Modern kfuncs and userspace tracing
+  ([`substring_kfunc`, `copy_from_user_str`](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/bpf/detect_linux.go#L723-L733),
+  `uprobe_regs_change`, `uprobe_refctroff`, `uprobe_immediate_caller_address_amd64`):**
+  `bpf_strnstr`/`bpf_strncasestr` unlock in-kernel `SubString` and
+  `SubStringIgnCase` selector operators; `bpf_copy_from_user_str` enables
+  sleepable userspace string preloading for uprobe argument/register reads.
+- **Linux 7.x BPF subsystem gains:** Binary-search BTF type lookups (7.0+) cut
+  BPF load and CO-RE relocation time during policy reloads and DaemonSet
+  restarts (shortening the fail-open window). Verifier and kfunc improvements
+  handle complex selectors and CEL-in-BPF filters more cleanly, and 7.3+ adds
+  lockless `bpf_sock_read_xattr` for socket-tagged BPF LSM policies.
+- **Note on checking features:** Check the daemon startup log
+  (`BPF detected features:`) rather than standalone `tetra probe`. In Tetragon
+  v1.8.0, `tetra probe` does not initialize the cached `/sys/kernel/btf/vmlinux`
+  path, so [`HasKfunc`](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/bpf/detect_linux.go#L699-L706)-backed
+  probes (`substring_kfunc`, `copy_from_user_str`) and several kprobe/uprobe
+  probes report `false` in the CLI even when the daemon detects them as `true`:
+
+  ```sh
+  node=$(kubectl -n artex get pod -l app.kubernetes.io/instance=artex,app.kubernetes.io/component=panel -o jsonpath='{.items[0].spec.nodeName}')
+  T=$(kubectl -n kube-system get pod -l app.kubernetes.io/name=tetragon --field-selector spec.nodeName="$node" -o name)
+  kubectl -n kube-system logs "$T" -c tetragon | grep -E 'BPF detected features|BTF discovery|Loading kernel version'
+  ```
+
 ## Routing
 
 Traefik:
