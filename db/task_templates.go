@@ -14,7 +14,7 @@ import (
 
 const (
 	MaxTaskTemplateNameRunes = 120
-	MaxTaskTemplateTextRunes = 16000
+	MaxTaskTemplateTextRunes = 32000
 )
 
 var (

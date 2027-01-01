@@ -135,3 +135,33 @@ func TestTaskTemplateDisjointPatchesCompose(t *testing.T) {
 		t.Fatalf("disjoint patches lost an update: %+v", got)
 	}
 }
+
+func TestNormalizeTaskTemplateTextLimit(t *testing.T) {
+	if MaxTaskTemplateTextRunes != 32000 {
+		t.Fatalf("MaxTaskTemplateTextRunes = %d, want 32000", MaxTaskTemplateTextRunes)
+	}
+	atLimit := strings.Repeat("a", MaxTaskTemplateTextRunes)
+	if _, _, err := normalizeTaskTemplateInput(TaskTemplateInput{
+		Name: "valid", Description: atLimit, Goal: atLimit,
+	}); err != nil {
+		t.Fatalf("input at limit rejected: %v", err)
+	}
+	overLimit := atLimit + "b"
+	for _, tc := range []struct {
+		name string
+		in   TaskTemplateInput
+	}{
+		{"description", TaskTemplateInput{Name: "valid", Description: overLimit, Goal: "ok"}},
+		{"goal", TaskTemplateInput{Name: "valid", Description: "ok", Goal: overLimit}},
+	} {
+		if _, _, err := normalizeTaskTemplateInput(tc.in); !errors.Is(err, ErrTaskTemplateInvalid) {
+			t.Fatalf("%s over limit err = %v, want %v", tc.name, err, ErrTaskTemplateInvalid)
+		}
+	}
+	if _, _, err := normalizeTaskTemplatePatch(TaskTemplatePatch{Goal: &atLimit}); err != nil {
+		t.Fatalf("patch at limit rejected: %v", err)
+	}
+	if _, _, err := normalizeTaskTemplatePatch(TaskTemplatePatch{Goal: &overLimit}); !errors.Is(err, ErrTaskTemplateInvalid) {
+		t.Fatalf("patch over limit err = %v, want %v", err, ErrTaskTemplateInvalid)
+	}
+}
