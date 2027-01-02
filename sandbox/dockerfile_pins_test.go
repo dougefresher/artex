@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -581,6 +583,9 @@ func TestReleaseWorkflowPublishesBareTagForHotfixVersions(t *testing.T) {
 // cover /skills/api-recon/scripts alongside the other lockfiles.
 func TestDependabotConfigDefinesCooldown(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", ".github", "dependabot.yml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("no dependabot.yml: this fork does not use Dependabot")
+	}
 	if err != nil {
 		t.Fatalf("read dependabot.yml: %v", err)
 	}
