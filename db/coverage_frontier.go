@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -576,8 +577,9 @@ ON CONFLICT (task_id, surface, risk_area, actor, vector) DO NOTHING`,
 }
 
 // effectiveCoverageRiskAreas returns the task's normalized risk classes
-// (configured classes union goal vulnclass) and its configured coverage profile
-// when the task is in coverage mode.
+// (configured classes union the known classes of its goals, see
+// knownCoverageRiskAreas) and its configured coverage profile when the task is in
+// coverage mode.
 func (s *AssetStore) effectiveCoverageRiskAreas(taskID int64) ([]string, string, bool, error) {
 	mode, profile, configured, err := s.TaskCoverageConfig(taskID)
 	if err != nil || mode != TaskModeCoverage {
@@ -589,7 +591,11 @@ JOIN tasks t ON t.exploration_id=n.exploration_id
 WHERE t.id=$1 AND n.kind='goal' AND COALESCE(btrim(n.payload->>'vulnclass'),'')<>'' ORDER BY 1`, taskID); err != nil {
 		return nil, "", false, err
 	}
-	_, _, riskAreas, err := NormalizeTaskModeAndCoverage(TaskModeCoverage, "", append(append([]string(nil), configured...), goalClasses...))
+	classes := slices.Clone(configured)
+	for _, vc := range goalClasses {
+		classes = append(classes, knownCoverageRiskAreas(vc)...)
+	}
+	_, _, riskAreas, err := NormalizeTaskModeAndCoverage(TaskModeCoverage, "", classes)
 	if err != nil || len(riskAreas) == 0 {
 		return nil, "", false, err
 	}
@@ -684,7 +690,7 @@ func withoutAndroidOnlyRiskAreas(riskAreas []string) []string {
 
 // RefreshFrontierFromTaskAssets materializes frontier cells for a coverage-mode
 // task from its declared in-scope assets x effective risk classes (configured
-// classes union goal vulnclass). No-op in goal mode.
+// classes union the known classes of its goals). No-op in goal mode.
 func (s *AssetStore) RefreshFrontierFromTaskAssets(taskID int64) (int, bool, error) {
 	if s == nil || s.db == nil || taskID <= 0 {
 		return 0, false, nil

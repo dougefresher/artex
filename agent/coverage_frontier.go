@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -22,7 +23,9 @@ func (t *ToolSet) loadCoverageFrontier(topN int) (*db.CoverageFrontierReport, er
 	if t.as == nil || t.taskID <= 0 {
 		return nil, nil
 	}
-	_, _, _ = t.as.RefreshFrontierFromTaskAssets(t.taskID)
+	if _, _, err := t.as.RefreshFrontierFromTaskAssets(t.taskID); err != nil {
+		log.Printf("[coverage] frontier refresh failed for task %d: %v", t.taskID, err)
+	}
 	return t.as.CoverageFrontierSummary(t.taskID, topN)
 }
 
