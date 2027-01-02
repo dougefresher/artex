@@ -212,6 +212,15 @@ type KubernetesBackend struct {
 	podReadyPoll  time.Duration
 	podDeletePoll time.Duration
 	netProbePoll  time.Duration
+	// execDeadlineGrace overrides defaultExecDeadlineGrace in unit tests when > 0.
+	execDeadlineGrace time.Duration
+}
+
+func (b *KubernetesBackend) execGrace() time.Duration {
+	if b.execDeadlineGrace > 0 {
+		return b.execDeadlineGrace
+	}
+	return defaultExecDeadlineGrace
 }
 
 func kubePollInterval(override, fallback time.Duration) time.Duration {
@@ -2030,14 +2039,32 @@ func (b *KubernetesBackend) Exec(ctx context.Context, taskID string, req ExecReq
 		req.Capture = nil
 	}
 	timeout := time.Duration(req.TimeoutMS) * time.Millisecond
-	execCtx, cancel := context.WithTimeout(ctx, timeout+12*time.Second)
+	execCtx, cancel := context.WithTimeout(ctx, timeout+b.execGrace())
 	defer cancel()
 	execStart := time.Now()
 	stdout, stderr, truncated, code, err := b.podExec(execCtx, kt.workerPod, kubeExecArgv(req, kt.proxyIP, b.LandlockMode()), MaxOutputBytes)
 	if err != nil {
+		// Only our own deadline is a timeout of the command. Check before the kill,
+		// which may outlive the deadline after an unrelated stream failure.
+		timedOut := errors.Is(execCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 		// The command may still run (cancelled, stream broken, read limit hit).
 		// Keep an unconfirmed heavy exec counted until its pod is gone.
-		return ExecResponse{}, errors.Join(err, b.killWorker(context.WithoutCancel(ctx), taskID, kt.workerUID))
+		killErr := b.killWorker(context.WithoutCancel(ctx), taskID, kt.workerUID)
+		if killErr != nil || !timedOut || ctx.Err() != nil {
+			return ExecResponse{}, errors.Join(err, killErr)
+		}
+		// A background child that holds stdout keeps the stream open after the command
+		// ended. An error here would read as a runner outage and pause the whole task.
+		return ExecResponse{
+			ExitCode:      124,
+			Stdout:        stdout,
+			Stderr:        stderr,
+			Truncated:     truncated,
+			TimedOut:      true,
+			DurationMS:    time.Since(start).Milliseconds(),
+			ProxyHosts:    []string{kt.proxyIP},
+			ProxyRevision: kt.proxyCreated,
+		}, nil
 	}
 	if kt.heavyExecs != nil {
 		kt.heavyExecs.Add(-1)
