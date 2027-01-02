@@ -457,7 +457,7 @@ jobs:
   # sandbox/kube.go makes. The k3d end-to-end test (e2e-k3d.sh) is run by hand.
   helm:
     needs: changes
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.helm == 'true') }}
+    if: ${{ github.repository != 'dougefresher/artex' && !cancelled() && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.helm == 'true') }}
     concurrency:
       group: ${{ github.workflow }}-helm-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' }}

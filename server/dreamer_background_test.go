@@ -181,14 +181,14 @@ func TestDreamerRequestConfig(t *testing.T) {
 			4096, "enabled", "", false,
 		},
 		{
-			"deepseek model on another gateway is untouched",
+			"deepseek model on another gateway disables thinking with fallback",
 			agent.Config{Format: llm.FormatOpenAI, BaseURL: "https://gateway.example/v1", Model: "deepseek-flash"},
-			4096, "", "", false,
+			4096, "disabled", "", true,
 		},
 		{
-			"deepseek lookalike host is untouched",
-			agent.Config{Format: llm.FormatOpenAI, BaseURL: "https://api.deepseek.com.gateway.example/v1", Model: "deepseek-flash"},
-			4096, "", "", false,
+			"path-qualified deepseek model on another gateway disables thinking with fallback",
+			agent.Config{Format: llm.FormatOpenAI, BaseURL: "https://api.fireworks.ai/inference/v1", Model: "accounts/fireworks/models/deepseek-v4p1-flash-1214"},
+			4096, "disabled", "", true,
 		},
 		{
 			"deepseek anthropic format is untouched",
@@ -218,14 +218,6 @@ func TestDreamerRequestConfig(t *testing.T) {
 					got.MaxTokens, got.ThinkingType, got.ReasoningEffort, overridden, tc.wantTokens, tc.wantThinking, tc.wantEffort, tc.wantOverridden)
 			}
 		})
-	}
-}
-
-func TestDreamerRequestConfigResolvesDeepSeekBaseURL(t *testing.T) {
-	t.Setenv("OPENAI_BASE_URL", "https://api.deepseek.com")
-	got, added := dreamerRequestConfig(agent.Config{Format: llm.FormatOpenAI, Model: "deepseek-flash"})
-	if got.ThinkingType != "disabled" || !added {
-		t.Fatalf("thinking = %q added = %v, want the provider's resolved base URL to be used", got.ThinkingType, added)
 	}
 }
 

@@ -82,3 +82,7 @@ benchmark-results/
 
 # ignore local docker compose override
 /docker-compose.override.yml
+/bootstrap
+
+.envrc
+/bin/

@@ -1,0 +1,180 @@
+{{- with .Values.cilium.networkPolicy }}
+{{- if .enabled }}
+{{- $ns := $.Release.Namespace }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "artex.fullname" $ }}
+  labels:
+    {{- include "artex.labels" $ | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "artex.selectorLabels" $ | nindent 6 }}
+  ingress:
+    - fromEndpoints:
+        {{- toYaml .ingressFrom | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.port | quote }}
+              protocol: TCP
+    {{- if $.Values.recordingProxy.enabled }}
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            artex.managed_by: artex-runner
+            artex.component: egress-proxy
+      toPorts:
+        - ports:
+            - port: "8788"
+              protocol: TCP
+    {{- end }}
+  egress:
+    # The DNS L7 rule feeds the Cilium FQDN cache; toFQDNs rules below depend on it.
+    - toEndpoints:
+        - {{- toYaml .dns | nindent 10 }}
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              {{- include "artex.dnsAllow" $ | nindent 14 }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.database.namespace | default $ns }}
+            {{- toYaml $.Values.database.endpointSelector | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.database.port | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            {{- include "upstream.selector" (list $ "runner") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "8789"
+              protocol: TCP
+    # Panel-run target tools (RawHTTP, WebFetch, ...) dial through the task's egress proxy.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            artex.managed_by: artex-runner
+            artex.component: egress-proxy
+      toPorts:
+        - ports:
+            - port: "3130"
+              protocol: TCP
+    {{- if $.Values.recordingProxy.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            artex.managed_by: artex-runner
+            artex.component: egress-proxy
+      toPorts:
+        - ports:
+            - port: "3129"
+              protocol: TCP
+    {{- end }}
+    {{- if $.Values.otel.enabled }}
+    {{- with $.Values.otel.endpointSelector }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.otel.namespace | default $ns }}
+            {{- toYaml . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.otel.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- with $.Values.otel.fqdns }}
+    - toFQDNs:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.otel.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- end }}
+    {{- with $.Values.llm.gateway.endpointSelector }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.llm.gateway.namespace | default $ns }}
+            {{- toYaml . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.llm.gateway.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- with $.Values.llm.gateway.fqdns }}
+    - toFQDNs:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
+    {{- range $i, $e := .allowFQDNs }}
+    {{- /* An empty toFQDNs is dropped, leaving a ports-only rule that Cilium applies to every destination. */}}
+    {{- if not $e.names }}
+    {{- fail (printf "cilium.networkPolicy.allowFQDNs[%d].names must not be empty" $i) }}
+    {{- end }}
+    - toFQDNs:
+        {{- range $e.names }}
+        {{- if not . }}
+        {{- fail (printf "cilium.networkPolicy.allowFQDNs[%d].names has an empty name" $i) }}
+        {{- end }}
+        {{- if contains "*" . }}
+        - matchPattern: {{ . | quote }}
+        {{- else }}
+        - matchName: {{ . | quote }}
+        {{- end }}
+        {{- end }}
+      toPorts:
+        - ports:
+            {{- range $e.ports | default (list 443) }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+    {{- if .scanning.enabled }}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            {{- toYaml .scanning.exceptCIDRs | nindent 12 }}
+      {{- with .scanning.ports }}
+      toPorts:
+        - ports:
+            {{- toYaml . | nindent 12 }}
+      {{- end }}
+    {{- end }}
+    {{- with .extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "artex.dnsAllow" -}}
+{{- $np := .Values.cilium.networkPolicy -}}
+{{- $names := $np.dnsAllow -}}
+{{- if not $names -}}
+{{- if $np.scanning.enabled -}}
+{{- $names = list "*" -}}
+{{- else -}}
+{{- $names = list (printf "**.%s" (.Values.cilium.networkPolicy.clusterDomain | default "cluster.local")) -}}
+{{- range $np.allowFQDNs }}{{ $names = concat $names .names }}{{ end -}}
+{{- range .Values.llm.gateway.fqdns }}{{ $names = append $names (.matchName | default .matchPattern) }}{{ end -}}
+{{- if .Values.otel.enabled -}}
+{{- range .Values.otel.fqdns }}{{ $names = append $names (.matchName | default .matchPattern) }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range uniq $names }}
+{{- if contains "*" . }}
+- matchPattern: {{ . | quote }}
+{{- else }}
+- matchName: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end -}}

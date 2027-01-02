@@ -3,6 +3,52 @@ reviews:
   request_changes_workflow: false
   high_level_summary: false
   poem: false
+  path_filters:
+    - "!deploy/helm/artex/**"
+    - "!deploy/helm/test/**"
+    - "!web/src/i18n/**"
+    - "!docs/**"
+    - "!docker-compose*.yml"
+    - "!web/package-lock.json"
+    - "!sandbox/docker*.go"
+    - "!sandbox/*compose*_test.go"
+    - "!sandbox/adb*.go"
+  path_instructions:
+    - path: "sandbox/**"
+      instructions: >-
+        Check for breaking drift against deploy/helm/artex-ops: upstream-admission.yaml CEL
+        policies enforce exact worker/proxy Pod, Service, NetworkPolicy, port (3128, 1080,
+        3129, 3130), and env var list/order shapes (including ARTEX_NEVER_CIDRS and capture
+        proxy vars) built by sandbox/kube.go. Flag any change to pod specs, env vars, ports,
+        RBAC, volume mounts, or Landlock behavior that requires re-vendoring
+        upstream-runner.yaml, upstream-admission.yaml, or _upstream_helpers.tpl (preserving
+        artex-ops: customizations) or updating deploy/helm/artex-ops/values.yaml. Also
+        recommend exposing useful new Kubernetes runner/worker/proxy features in artex-ops.
+    - path: "{cmd,server,config,telemetry,traffic,hardening}/**/*.go"
+      instructions: >-
+        Check for breaking changes or new operator features affecting deploy/helm/artex-ops:
+        added, renamed, or removed ARTEX_* env vars, CLI flags, HTTP/proxy ports, secret or
+        config file paths, DB migration/compatibility requirements, or startup self-tests.
+        Flag anything that breaks the panel Deployment, runner, Tetragon policies (which
+        exempt only /app/artex as uid 0 and block non-server access to /app/keys/,
+        /app/config.json, the MITM CA key, DB, and panel port), or Cilium policies. Recommend
+        new opt-in features worth exposing in deploy/helm/artex-ops/values.yaml.
+    - path: "Dockerfile*"
+      instructions: >-
+        Check for runtime changes that break deploy/helm/artex-ops assumptions: panel binary
+        path (/app/artex, matched by Tetragon serverBinary), uid/gid or capability
+        requirements (panel runs as root and drops agents to uid 10001), new writable paths
+        outside mounted PVCs, or changes to runner, worker, or egress-proxy entrypoints and
+        ports.
+    - path: "deploy/helm/artex-ops/**"
+      instructions: >-
+        Check defense-in-depth and vendoring invariants: preserve artex-ops: customizations
+        in upstream-runner.yaml, upstream-admission.yaml, and _upstream_helpers.tpl
+        (runner.existingSecret, sandbox.taskImagePullSecret); keep Tetragon
+        disable-kprobe-multi: "true" on Override hooks, pod PID namespace selectors, and zero
+        server exemptions on task pod policies; avoid loosening Cilium tasks-deny or panel
+        egress rules; and ensure Chart.yaml bumps version on any chart change (published OCI
+        versions are immutable).
   auto_review:
     enabled: true
     drafts: false

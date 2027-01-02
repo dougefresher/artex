@@ -1,0 +1,303 @@
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/corsa-labs/artex
+  tag: ""          # defaults to .Chart.AppVersion
+  digest: ""       # takes precedence over tag when set
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Runner, task worker and task egress proxy (upstream key names: the vendored upstream-*.yaml read them).
+# Task pods get no imagePullSecrets (the admission policies refuse them): the node must pull
+# worker and egressProxy on its own (public registry or containerd registry auth on the node).
+images:
+  tag: ""         # fallback tag for the three images below
+  runner:
+    repository: ghcr.io/corsa-labs/artex-runner
+    tag: ""
+    digest: ""
+  worker:
+    repository: ghcr.io/corsa-labs/artex-worker
+    tag: ""
+    digest: ""
+  egressProxy:
+    repository: ghcr.io/corsa-labs/artex-egress-proxy
+    tag: ""
+    digest: ""
+  pullPolicy: IfNotPresent
+
+# artex-runner creates one worker pod and one egress-proxy pod per task (ARTEX_SANDBOX=required).
+runner:
+  existingSecret: ""   # Secret with key ARTEX_RUNNER_TOKEN, read by the panel and the runner
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+
+# Passed to the runner as in the upstream chart (deploy/helm/artex/values.yaml documents each key).
+sandbox:
+  runtimeClassName: ""
+  landlock: enforce
+  globalDefaultPriorityClass: ""
+  selinuxLevel: ""
+  podReadyTimeout: 2m
+  # Pull secret for worker and egress-proxy pods (set on the task ServiceAccount). Upstream
+  # admits none; empty keeps that. The kubelet uses it for pulls only: it is never mounted.
+  taskImagePullSecret: ""
+  worker:
+    cpuLimit: "2"
+    memoryLimit: 2Gi
+    heavyMemoryMiB: 0           # 0 = off; otherwise 512..32768 and above memoryLimit
+    heavyMemoryRequestMiB: 128
+  # Required: pod, service and node CIDRs (network addresses, at most 8). No task scope opens them.
+  clusterCIDRs: []
+  proxyDeniedCIDRs: []
+  dns:
+    namespace: kube-system
+    podLabels:
+      k8s-app: kube-dns
+
+networkPolicy:
+  # Required: kubernetes Service IP and API server endpoint addresses (/32, at most 8).
+  apiServerCIDRs: []
+
+# External PostgreSQL only. The Secret must hold a full libpq URI (CNPG <cluster>-app `uri` works as-is).
+database:
+  existingSecret: ""
+  dsnKey: uri
+  # Used only by the Cilium egress rule to the database.
+  endpointSelector: {}   # e.g. {cnpg.io/cluster: artex-db}
+  namespace: ""          # defaults to the release namespace
+  port: 5432
+
+# LLM traffic must go through a gateway; direct provider access is not supported by this chart.
+llm:
+  gateway:
+    baseURL: ""          # e.g. http://agentgateway.agw-pentest.svc.cluster.local:8080/v1
+    provider: openai     # openai | openai-responses | anthropic | bedrock-gateway | ollama
+    model: ""
+    existingSecret: ""   # gateway API key; injected as OPENAI_API_KEY, ANTHROPIC_API_KEY or ARTEX_LLM_API_KEY per provider
+    apiKeyKey: api-key
+    # In-cluster gateway: Cilium egress target. ARTEX also needs host:port in privateEndpoints,
+    # otherwise its model URL guard refuses non-public addresses.
+    privateEndpoints: []  # e.g. ["agentgateway.agw-pentest.svc.cluster.local:8080"]
+    endpointSelector: {}
+    namespace: ""
+    port: 8080
+    fqdns: []            # external gateway instead: [{matchName: llm.example.com}]
+
+# secret.key seals credentials stored in Postgres. Losing it makes those rows unreadable: manage it
+# outside the chart and back it up together with the database. Empty = generated on the keys PVC.
+secretKey:
+  existingSecret: ""
+  key: secret-key
+
+trustedProxies: []      # CIDRs whose X-Forwarded-For the login rate limiter trusts (Traefik pods)
+
+env: {}                 # extra plain env, e.g. {ARTEX_NOISE_PROFILE: quiet}
+extraEnv: []            # raw EnvVar list
+extraEnvFrom: []
+
+# Panel HTTP port: container, Service, routes, Cilium ingress and the Tetragon
+# agent-no-panel-api rule. One value on purpose: the policy matches the port an agent dials.
+port: 8787
+extraArgs: []           # appended to -addr :<port> -proxy <bind>:8788
+
+# Expose the panel's traffic recording proxy on :8788 and chain sandboxed task egress proxies
+# through it while traffic capture is on (also mounts the capture CA read-only in worker pods).
+recordingProxy:
+  enabled: false
+
+# OpenTelemetry OTLP/HTTP trace export (chat {model} and execute_tool {tool} spans).
+otel:
+  enabled: false
+  # OTLP/HTTP endpoint (port 4318, not gRPC 4317), e.g. http://otel-collector.monitoring.svc.cluster.local:4318
+  endpoint: ""
+  # Optional Secret holding OTEL_EXPORTER_OTLP_HEADERS (e.g. "Authorization=Bearer <token>").
+  existingSecret: ""
+  headersKey: headers
+  # Export LLM reply text and tool args/results: "" (off) | SPAN_ONLY | SPAN_AND_EVENT (prompts never exported).
+  captureContent: ""
+  # Also export model reasoning when captureContent is set.
+  captureReasoning: false
+  # In-cluster collector Cilium egress target (or use fqdns below for an external collector).
+  endpointSelector: {}
+  namespace: ""
+  port: 4318
+  fqdns: []              # external collector instead: [{matchName: otel.example.com}]
+
+persistence:
+  data:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    size: 20Gi
+    annotations: {}
+    selector: {}
+  keys:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    size: 64Mi
+    annotations: {}
+    selector: {}
+  # tasks/ (workspaces) and egress-audit/ (per-task egress.jsonl). Mounted by the panel, the runner
+  # and each task pod (its own sub-directory). ReadWriteOnce pins all of them to the runner's node.
+  sandbox:
+    existingClaim: ""
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 20Gi
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+
+# ARTEX's privilege drop needs a root server: running non-root forces a degraded start where the
+# agent can read keys and config. Capabilities are the minimum the drop and workspace management use.
+podSecurityContext:
+  runAsUser: 0
+  runAsGroup: 0
+  fsGroup: 0
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  privileged: false
+  # The image writes outside the volumes (npm/playwright caches) and has not been verified read-only.
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop: [ALL]
+    add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+
+resources:
+  requests: {cpu: 250m, memory: 512Mi}
+  limits: {memory: 4Gi}
+
+startupProbe:
+  httpGet: {path: /api/ready, port: http}
+  periodSeconds: 5
+  failureThreshold: 60
+livenessProbe:
+  httpGet: {path: /api/health, port: http}
+  periodSeconds: 20
+  failureThreshold: 3
+readinessProbe:
+  httpGet: {path: /api/ready, port: http}
+  periodSeconds: 10
+
+# Agents resolve internet names; with the default ndots:5 each lookup first tries the three
+# cluster search domains for A and AAAA (six NXDOMAIN queries per name). With ndots:1 an in-cluster
+# name with one dot (e.g. artex-db-rw.artex) is tried as absolute first, one extra query.
+# Opt out with `dnsConfig: null`; `{}` is deep-merged with this default and changes nothing.
+dnsConfig:
+  options:
+    - name: ndots
+      value: "1"
+
+nodeSelector: {}
+affinity: {}
+tolerations: []
+topologySpreadConstraints: []
+priorityClassName: ""
+terminationGracePeriodSeconds: 60
+
+# Raw Container list run after the built-in tmp-sticky init container, rendered through tpl.
+initContainers: []
+extraVolumes: []
+extraVolumeMounts: []
+
+service:
+  type: ClusterIP
+  annotations: {}
+
+ingressRoute:
+  enabled: false
+  entryPoints: [websecure]
+  host: ""
+  middlewares: []        # [{name: artex-ipallow}, {name: auth, namespace: traefik}]
+  tls: {}                # {secretName: artex-tls} or {certResolver: letsencrypt}
+  annotations: {}
+
+httpRoute:
+  enabled: false
+  parentRefs: []         # [{name: main, namespace: gateway, sectionName: https}]
+  hostnames: []
+  annotations: {}
+
+cilium:
+  networkPolicy:
+    enabled: true
+    ingressFrom:         # who may reach :8787
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: traefik
+          app.kubernetes.io/name: traefik
+    dns:
+      matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    # Hosts the panel may reach by name. Rules match the IPs the pod itself resolved, so rotating
+    # load balancer and CDN addresses stay allowed. Names with * become matchPattern.
+    # Only restricts egress when scanning.enabled is false; otherwise world is already open.
+    allowFQDNs: []
+    #  - names: [app.example.com, "*.example.com"]
+    #    ports: [443] # default [443]
+    # Names the panel may resolve; every other lookup gets REFUSED at the Cilium DNS proxy, which
+    # closes DNS exfiltration ($(secret).attacker.example). Empty = "*" while scanning.enabled,
+    # otherwise **.<clusterDomain> (Cilium "*." matches one label only) plus allowFQDNs and
+    # llm.gateway.fqdns names. Needs Cilium >= 1.19 for "**.".
+    dnsAllow: []
+    clusterDomain: cluster.local
+    # Target scanning from the panel. Internal ranges are always excluded.
+    scanning:
+      enabled: true
+      exceptCIDRs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+        - 127.0.0.0/8
+      ports: []          # empty = all ports
+    extraEgress: []      # raw CiliumNetworkPolicy egress rules
+
+tetragon:
+  enabled: true
+  mode: monitor          # monitor | enforce (spec.options policy-mode values)
+  serverBinary: /app/artex
+  # Every policy also takes `mode`, overriding tetragon.mode for that policy alone, e.g. to
+  # roll a new one out in monitor while the rest enforce. tetragon.mode never overrides it back.
+  # auditExec is event-only and ignores it.
+  policies:
+    protectSecrets:
+      enabled: true
+      # Prefix match. Only the CA key: agents must keep reading mitmproxy-ca-cert.pem to trust the proxy.
+      paths: [/app/keys/, /app/config.json, /app/data/traffic/_ca/mitmproxy-ca.pem]
+    protectProcMem:
+      enabled: true
+    agentNoDB:
+      enabled: true
+    agentNoPanelAPI:
+      enabled: true
+    noEscalation:
+      enabled: true
+    auditExec:
+      enabled: true
+    # Runner-created worker and egress-proxy pods. No server exemption: everything in them is untrusted.
+    taskNoEscalation:
+      enabled: true
+    taskAuditConnect:
+      enabled: true
+  extraPolicies: []      # tpl-rendered TracingPolicyNamespaced specs (same mechanics as extraTpl)
+
+# Arbitrary manifests rendered through tpl. Entries are YAML objects or strings.
+extraTpl: []
