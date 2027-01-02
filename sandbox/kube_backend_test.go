@@ -1393,3 +1393,70 @@ func TestKubeEmptyTokenAfterPodListDoesNotRecordPendingCreate(t *testing.T) {
 		t.Fatalf("retry did not create task: workers=%d pods=%d", b.WorkerCount(), f.count("pods"))
 	}
 }
+
+// A background process that keeps the command's stdout open also keeps the exec
+// stream open after the command ended. That is a timeout of this one command: an
+// error would read as a runner outage and pause the whole task.
+func TestKubeExecDeadlineIsCommandTimeout(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T, killExit int) (*KubernetesBackend, *atomic.Int32, *atomic.Bool) {
+		f, _ := newFakeKubeAPI(t)
+		var kills atomic.Int32
+		var refuseDelete atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete && refuseDelete.Load() {
+				http.Error(w, "down", http.StatusInternalServerError)
+				return
+			}
+			f.serve(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		b := newTestKubeBackend(t, f, srv)
+		b.execDeadlineGrace = 100 * time.Millisecond
+		if _, err := b.Exec(context.Background(), "t1", execReq("true")); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		f.mu.Lock()
+		f.preFrames = [][]byte{append([]byte{1}, "started pid 7\n"...)}
+		f.execFn = func(_ string, argv []string) (string, string, int) {
+			if argv[1] == "--kill-uid" {
+				kills.Add(1)
+				return "", "", killExit
+			}
+			<-release
+			return "", "", 0
+		}
+		f.mu.Unlock()
+		return b, &kills, &refuseDelete
+	}
+	req := execReq("sh", "-c", "sleep 999 & echo started pid $!")
+	req.TimeoutMS = 100
+
+	t.Run("reported as timeout", func(t *testing.T) {
+		t.Parallel()
+		b, kills, _ := setup(t, 0)
+		res, err := b.Exec(context.Background(), "t1", req)
+		if err != nil || !res.TimedOut || res.ExitCode != 124 || res.Stdout != "started pid 7\n" || kills.Load() != 1 {
+			t.Fatalf("res=%+v err=%v kills=%d", res, err, kills.Load())
+		}
+	})
+	t.Run("caller cancel stays an error", func(t *testing.T) {
+		t.Parallel()
+		b, kills, _ := setup(t, 0)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if res, err := b.Exec(ctx, "t1", req); !errors.Is(err, context.DeadlineExceeded) || kills.Load() != 1 {
+			t.Fatalf("res=%+v err=%v kills=%d", res, err, kills.Load())
+		}
+	})
+	t.Run("failed kill stays an error", func(t *testing.T) {
+		t.Parallel()
+		b, _, refuseDelete := setup(t, 1)
+		refuseDelete.Store(true)
+		if res, err := b.Exec(context.Background(), "t1", req); err == nil {
+			t.Fatalf("command may still run, got res=%+v", res)
+		}
+	})
+}
