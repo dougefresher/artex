@@ -3146,7 +3146,9 @@ func (s *Server) taskCoverage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t.TaskMode == db.TaskModeCoverage {
-		_, _, _ = as.RefreshFrontierFromTaskAssets(taskID)
+		if _, _, err := as.RefreshFrontierFromTaskAssets(taskID); err != nil {
+			log.Printf("[coverage] frontier refresh failed for task %d: %v", taskID, err)
+		}
 		if frontier, ferr := as.CoverageFrontierSummary(taskID, 50); ferr == nil {
 			cov.Frontier = frontier
 		}

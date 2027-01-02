@@ -3,6 +3,7 @@ package db
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -405,5 +406,80 @@ SELECT $1, '/cap-' || g, 'xss', 'needs_follow_up' FROM generate_series(1, $2::in
 	}
 	if cnt != MaxCoverageRowsPerTask-1 {
 		t.Fatalf("partial write on cap failure: count=%d, want %d", cnt, MaxCoverageRowsPerTask-1)
+	}
+}
+
+func TestKnownCoverageRiskAreas(t *testing.T) {
+	for raw, want := range map[string][]string{
+		"Broken Access Control":                   {"idor_bola"},
+		"Mass Assignment / SSRF":                  nil,
+		"Mass Assignment / SSRF / Business Logic": {"business_logic", "ssrf"},
+		"Privilege_Escalation":                    {"privilege_escalation"},
+		"secrets leakage":                         {"secrets_leakage"},
+		"Insufficient Logging":                    nil,
+		"":                                        nil,
+		strings.Repeat("x", MaxCoverageRiskArea+1): nil,
+	} {
+		if got := knownCoverageRiskAreas(raw); !reflect.DeepEqual(got, want) {
+			t.Errorf("knownCoverageRiskAreas(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+// A goal label over MaxCoverageRiskArea used to fail every refresh, which left the
+// task unable to finish or plan. Unknown labels must not add classes either.
+func TestFrontierRefreshIgnoresFreeTextGoalClassesPG(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { d.Close() })
+	task, err := d.CreateTaskWithOptions("free text goal classes", "goal labels written by a model", TaskCreateOptions{
+		TaskMode:            TaskModeCoverage,
+		CoverageProfile:     "web_api",
+		CoverageRiskClasses: []string{"custom_check"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupErr(t, "task", d.DeleteTask(task.ID)) })
+	exp := d.Exploration(task.ExplorationID)
+	for _, vc := range []string{
+		"Broken Access Control / Missing Function-Level Authorization (AUTH-1, TEN-1)",
+		"Insufficient Logging",
+		"Secrets Leakage",
+	} {
+		if _, err := exp.AddGoal(map[string]any{"text": "Audit " + vc, "vulnclass": vc}, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	as := d.Assets()
+	host := fmt.Sprintf("api.free-text-%d.test", task.ID)
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM assets WHERE domain = $1`, host) })
+	if _, err := as.AddOperatorScope(task.ID, "subdomain", host, "declared test scope"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := as.UpsertEndpoint(UpsertEndpointReq{URL: "https://" + host + "/v1/orders", Method: "GET", TaskID: task.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := as.RefreshFrontierFromTaskAssets(task.ID); err != nil {
+		t.Fatalf("refresh with an over-long goal label: %v", err)
+	}
+	want, _ := CoverageProfileClasses("web_api")
+	want = append(want, "custom_check", "secrets_leakage")
+	slices.Sort(want)
+	var got []string
+	if err := as.scanStrings(&got, `SELECT DISTINCT risk_area FROM coverage_frontier WHERE task_id=$1`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("seeded classes = %v, want %v", got, want)
+	}
+}
+
+func TestOperatorRiskClassStaysLengthChecked(t *testing.T) {
+	if _, _, _, err := NormalizeTaskModeAndCoverage(TaskModeCoverage, "", []string{strings.Repeat("x", MaxCoverageRiskArea+1)}); err == nil {
+		t.Fatal("an over-long operator class must be refused")
 	}
 }

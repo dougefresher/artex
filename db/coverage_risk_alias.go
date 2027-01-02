@@ -1,6 +1,7 @@
 package db
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -101,6 +102,35 @@ func CanonicalCoverageRiskAreas(raw string) []string {
 		}
 	}
 	return []string{norm}
+}
+
+// knownCoverageRiskAreas returns the canonical classes of a goal vulnclass, without
+// those that neither a built-in profile nor the alias table names. The vulnclass is
+// free text written by a model: as a class of its own it would be crossed with every
+// in-scope asset, and one over MaxCoverageRiskArea would fail the whole refresh. The
+// goal still keeps the task open until it is met.
+func knownCoverageRiskAreas(raw string) []string {
+	var out []string
+	for _, c := range CanonicalCoverageRiskAreas(raw) {
+		if isKnownCoverageRiskArea(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func isKnownCoverageRiskArea(class string) bool {
+	for _, classes := range coverageProfiles {
+		if slices.Contains(classes, class) {
+			return true
+		}
+	}
+	for _, classes := range coverageRiskAreaAliases {
+		if slices.Contains(classes, class) {
+			return true
+		}
+	}
+	return false
 }
 
 func expandCanonicalRiskAreas(raws []string) []string {
